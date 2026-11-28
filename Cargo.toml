@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/app"]
+members = ["crates/core", "crates/bread-core", "crates/app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +9,7 @@ license = "MIT"
 
 [workspace.dependencies]
 amino-core = { path = "crates/core" }
+bread-core = { path = "crates/bread-core" }
 gpui = "0.2.2"
 
 # xattr 0.2.3 (тянется транзитивно zed-async-tar → gpui_http_client) ссылается на
