@@ -1,4 +1,4 @@
-//! Экран «КРАС и БЦ» (Работа 16) на egui.
+//! Экран «КРАС и БЦ» на egui.
 //!
 //! Состояние и вычисления отделены от отрисовки. Таблица скоров рисуется по
 //! явной сетке координат: подписи, числа и шкалы не зависят от переносов.
@@ -269,11 +269,11 @@ impl AminoState {
         });
         theme::faint(
             ui,
-            "Работа 16 · аминокислотный скор и биологическая ценность белка сырья",
+            "Аминокислотный скор и биологическая ценность белка",
         );
         ui.add_space(16.0);
 
-        theme::section_title(ui, "Пресеты");
+        theme::section_title(ui, "Примеры состава");
         ui.add_space(4.0);
         let mut load_preset = None;
         let preset_rows: Vec<(String, String)> = self
@@ -312,7 +312,7 @@ impl AminoState {
                     entry.input.name.clone()
                 };
                 let bc = if entry.bc_out_of_range() {
-                    "—".to_string()
+                    "нет".to_string()
                 } else {
                     theme::fmt1(entry.bc)
                 };
@@ -345,7 +345,7 @@ impl AminoState {
                 ui.label(RichText::new("Расчёт КРАС и БЦ").size(22.0).strong());
                 theme::faint(
                     ui,
-                    "Методика ФАО/ВОЗ · таблица идеального белка · n = 8 незаменимых аминокислот",
+                    "Эталонный аминокислотный профиль · 8 незаменимых аминокислот",
                 );
             });
         };
@@ -480,7 +480,7 @@ impl AminoState {
                 ui.set_min_height(140.0);
                 ui.centered_and_justified(|ui| {
                     ui.label(
-                        RichText::new("Заполните исходные данные — результат появится здесь")
+                        RichText::new("Заполните исходные данные, и результат появится здесь")
                             .size(15.0)
                             .color(TEXT_DIM),
                     );
@@ -491,7 +491,7 @@ impl AminoState {
 
         let bc_out = result.bc_out_of_range();
         let bc_value = if bc_out {
-            "—".to_string()
+            "нет".to_string()
         } else {
             theme::fmt1(result.bc)
         };
@@ -509,7 +509,7 @@ impl AminoState {
                 &bc_value,
                 if bc_out { "" } else { "%" },
                 if bc_out {
-                    "вне области методики"
+                    "вне области расчёта"
                 } else {
                     "биологическая ценность"
                 },
@@ -529,15 +529,15 @@ impl AminoState {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(
-                            RichText::new("БЦ по формуле (11) отрицательна")
+                            RichText::new("БЦ отрицательна. Проверьте исходные данные")
                                 .size(13.0)
                                 .strong()
                                 .color(DANGER),
                         );
                         ui.label(
                             RichText::new(format!(
-                                "КРАС {} %. Наибольший скор: {} — {} % (шкала 0–200 %). \
-                                 Проверьте A_ni и содержание белка — возможно, лишний ноль.",
+                                "КРАС {} %. Наибольший скор: {} ({} %). Шкала 0-200 %. \
+                                 Проверьте A_ni и содержание белка: возможно, лишний ноль.",
                                 theme::fmt1(result.kras),
                                 outlier.acid.name_ru(),
                                 theme::fmt1(outlier.ac),
@@ -558,7 +558,7 @@ impl AminoState {
                 ui.set_width(ui.available_width());
                 ui.label(
                     RichText::new(format!(
-                        "Лимитирующая аминокислота: {} — AC {} %",
+                        "Лимитирующая аминокислота: {}, AC {} %",
                         result.limiting.name_ru(),
                         theme::fmt1(result.ac_min)
                     ))
@@ -581,7 +581,7 @@ impl AminoState {
             ui.add_space(6.0);
             theme::faint(
                 ui,
-                "* лимитирующая аминокислота — минимальный скор; подсвечена янтарным",
+                "* лимитирующая аминокислота: минимальный скор, подсвечена янтарным",
             );
         });
     }
@@ -626,7 +626,7 @@ fn scores_table(ui: &mut Ui, result: &CalcResult) {
         (ani_x, "A_ni, мг/100 г", Align2::RIGHT_CENTER, COL_ANI),
         (aki_x, "A_ki, мг/г", Align2::RIGHT_CENTER, COL_AKI),
         (ac_x, "AC, %", Align2::RIGHT_CENTER, COL_AC),
-        (scale_x, "Шкала 0–200 %", Align2::LEFT_CENTER, scale),
+        (scale_x, "Шкала 0-200 %", Align2::LEFT_CENTER, scale),
     ] {
         let rect = egui::Rect::from_min_size(
             egui::pos2(x, header_rect.top() + 2.0),

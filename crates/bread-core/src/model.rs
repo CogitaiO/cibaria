@@ -24,7 +24,7 @@ pub struct Formula {
     pub title: String,
     pub unit: String,
     pub expr: String,
-    /// Обозначение в методичке, например «(5)».
+    /// Исходное обозначение формулы, если оно задано.
     pub reference: String,
     /// Если задана, формула считается только при включённой группе.
     pub group: String,

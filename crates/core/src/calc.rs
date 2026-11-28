@@ -1,5 +1,5 @@
-//! Расчёт по методике Работы 16: формулы (8)–(11).
-//! Промежуточных округлений не делаем — только в оформлении (см. SPEC.md).
+//! Расчёт КРАС и БЦ: формулы (8)–(11).
+//! Промежуточных округлений не делаем, только в оформлении (см. SPEC.md).
 
 use crate::model::{AcEntry, AminoAcid, CalcError, CalcResult, Input, ALL_AC};
 
@@ -32,7 +32,7 @@ pub fn calculate(input: &Input) -> Result<CalcResult, CalcError> {
         }
     });
 
-    // Лимитирующая — минимальный скор; при равенстве берём первую по табл. 38.
+    // Лимитирующая: минимальный скор; при равенстве берём первую по порядку.
     let mut min_idx = 0;
     for i in 1..entries.len() {
         if entries[i].ac < entries[min_idx].ac {

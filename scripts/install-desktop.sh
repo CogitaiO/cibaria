@@ -9,7 +9,7 @@ ICON="$ROOT/assets/icon.svg"
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 
 if [[ ! -x "$BIN" ]]; then
-  echo "Нет $BIN — сначала соберите: cargo build --release -p cibaria" >&2
+  echo "Нет $BIN. Сначала соберите: cargo build --release -p cibaria" >&2
   exit 1
 fi
 
@@ -19,8 +19,8 @@ cat > "$APPS/cibaria.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Cibaria
-GenericName=Лабораторные расчёты
-Comment=КРАС и БЦ (Работа 16) и BreadCalc — расчёт состава и выхода
+GenericName=Расчёты состава и выхода
+Comment=Cibaria: аминокислотный состав белка и выход изделий
 Exec=$BIN
 TryExec=$BIN
 Icon=$ICON

@@ -1,5 +1,5 @@
 //! Оболочка приложения: переключатель работ и общий верхний бар.
-//! Добавление новой лабораторной — новый режим `Mode` + отдельная view.
+//! Добавление нового режима: вариант `Mode` и отдельное представление.
 
 use gpui::{div, prelude::*, px, rgb, App, Context, Div, ElementId, Entity, FontWeight, Window};
 
@@ -88,7 +88,7 @@ impl AppRoot {
                 div()
                     .text_xs()
                     .text_color(rgb(TEXT_FAINT))
-                    .child("лабораторные расчёты"),
+                    .child("состав и выход"),
             );
 
         let bar = div()
@@ -107,8 +107,8 @@ impl AppRoot {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(self.tab(Mode::Amino, "КРАС и БЦ", "Работа 16 · белок сырья", cx))
-                    .child(self.tab(Mode::Bread, "BreadCalc", "выход хлеба · (4)–(15)", cx)),
+                    .child(self.tab(Mode::Amino, "КРАС и БЦ", "аминокислотный состав", cx))
+                    .child(self.tab(Mode::Bread, "BreadCalc", "выход и потери", cx)),
             );
 
         window_frame::add_controls(bar, window)

@@ -1,4 +1,4 @@
-//! «BreadCalc» — расчёт выхода хлебобулочных изделий по формулам методички.
+//! BreadCalc: расчёт выхода хлебобулочных изделий.
 //! Второй режим приложения: рецептура, параметры, группы и пошаговый отчёт.
 
 use std::collections::HashMap;
@@ -244,7 +244,7 @@ impl BreadView {
         if self.rows.is_empty() {
             self.result = None;
             self.report = None;
-            self.banner = Some("Рецептура пуста — добавьте хотя бы один вид сырья".into());
+            self.banner = Some("Рецептура пуста. Добавьте хотя бы один вид сырья".into());
             return;
         }
         let Some((items, inputs)) = self.read_state() else {
@@ -705,7 +705,7 @@ impl BreadView {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_FAINT))
-                            .child("выход изделия по формулам (4)–(15) методички"),
+                            .child("расчёт выхода изделия"),
                     ),
             )
             .child(
@@ -713,7 +713,7 @@ impl BreadView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(section_title("Пресеты"))
+                    .child(section_title("Примеры рецептур"))
                     .children(buttons),
             )
             .child(
@@ -1033,15 +1033,7 @@ impl BreadView {
                                     div()
                                         .text_sm()
                                         .text_color(rgb(TEXT))
-                                        .child(format!(
-                                            "{}{}",
-                                            if s.formula.reference.is_empty() {
-                                                String::new()
-                                            } else {
-                                                format!("{} ", s.formula.reference)
-                                            },
-                                            s.formula.title
-                                        )),
+                                        .child(s.formula.title.clone()),
                                 )
                                 .child(
                                     self.numeric(div().text_sm().text_color(rgb(ACCENT_TEXT)).child(
@@ -1081,7 +1073,7 @@ impl BreadView {
                         .py_3()
                         .text_sm()
                         .text_color(rgb(TEXT_FAINT))
-                        .child("Заполните рецептуру — шаги расчёта появятся здесь"),
+                        .child("Заполните рецептуру, и шаги расчёта появятся здесь"),
                 )
             })
             .children(steps)
@@ -1113,14 +1105,14 @@ impl BreadView {
                         div()
                             .text_lg()
                             .text_color(rgb(TEXT_DIM))
-                            .child("Выберите пресет или введите рецептуру"),
+                            .child("Выберите пример или введите рецептуру"),
                     ),
             );
         };
 
         let mut cards = Vec::new();
         for (id, title, hint) in [
-            ("Bres", "ВЫХОД ИЗДЕЛИЯ", "Bres — итоговый выход хлеба"),
+            ("Bres", "ВЫХОД ИЗДЕЛИЯ", "Bres: итоговый выход хлеба"),
             ("SuhYield", "ВЫХОД СУХАРИКОВ", "Bres после потерь на сухарики"),
         ] {
             if let Some(v) = res.value(id) {
@@ -1249,7 +1241,7 @@ impl Render for BreadView {
                                                 div()
                                                     .text_xs()
                                                     .text_color(rgb(TEXT_FAINT))
-                                                    .child("BreadCalc · методичка (4)–(15) · группы формул и свои параметры"),
+                                                    .child("BreadCalc · выход изделия, потери и пошаговый отчёт"),
                                             ),
                                     )
                                     .child(
@@ -1307,7 +1299,7 @@ impl Render for BreadView {
                     .border_color(rgb(CARD_BORDER))
                     .text_xs()
                     .text_color(rgb(TEXT_FAINT))
-                    .child("Enter — пересчёт · Ctrl+S — сохранить отчёт · Ctrl+V — вставить · группы включаются кликом"),
+                    .child("Enter: пересчёт · Ctrl+S: сохранить отчёт · Ctrl+V: вставить · группы включаются кликом"),
             )
             .when_some(self.status.clone(), |d, s| {
                 d.child(div().h(px(28.0)).px_5().flex().items_center().bg(rgb(CHROME)).text_xs().text_color(rgb(ACCENT_TEXT)).child(s))

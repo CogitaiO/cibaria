@@ -1,7 +1,6 @@
-//! Побайтовая сверка отчётов с Go-версией.
+//! Сверка отчётов с эталонными файлами Cibaria.
 //!
-//! Эталоны в `golden/` сгенерированы копией `plainReport` из
-//! `gui/report.go` (Go-проект bread_calc) на пяти пресетах.
+//! Эталоны в `golden/` сгенерированы на пяти примерах рецептур.
 
 use bread_core::{aggregates, default_model, plain_report, presets, Inputs};
 
@@ -21,7 +20,7 @@ fn rust_report(idx: usize) -> String {
 }
 
 #[test]
-fn reports_match_go_byte_for_byte() {
+fn reports_match_goldens() {
     let goldens = [
         include_str!("golden/report_0.txt"),
         include_str!("golden/report_1.txt"),
@@ -33,7 +32,7 @@ fn reports_match_go_byte_for_byte() {
         let got = rust_report(i);
         assert_eq!(
             &got, golden,
-            "отчёт {i} расходится с Go-версией"
+            "отчёт {i} расходится с эталоном"
 
         );
     }

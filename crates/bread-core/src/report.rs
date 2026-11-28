@@ -28,7 +28,7 @@ pub fn plain_report(
     ));
     for (i, ing) in items.iter().enumerate() {
         b.push_str(&format!(
-            "  {:2}. {} — {:.2} кг, {:.2} %\n",
+            "  {:2}. {}: {:.2} кг, {:.2} %\n",
             i + 1,
             ing.name,
             ing.mass,
@@ -59,13 +59,8 @@ pub fn plain_report(
     b.push_str(&format!("\n{rule}\n\n"));
 
     for s in &result.steps {
-        let head = if s.formula.reference.is_empty() {
-            "Формула".to_string()
-        } else {
-            format!("Формула {}", s.formula.reference)
-        };
         b.push_str(&format!(
-            "{head}: {}\n   {} = {}\n   = {}\n   → {} = {}\n\n",
+            "{}\n   {} = {}\n   = {}\n   → {} = {}\n\n",
             s.formula.title,
             s.formula.id,
             s.formula.expr,
@@ -104,7 +99,7 @@ pub fn printable_html(report: &str) -> String {
     }
     format!(
         "<!doctype html>\n<html lang=\"ru\"><head><meta charset=\"utf-8\">\
-         <title>Расчёт BreadCalc</title><style>body{{font-family:sans-serif;margin:2em}}\
+         <title>Расчёт Cibaria</title><style>body{{font-family:sans-serif;margin:2em}}\
          pre{{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11pt}}\
          @media print{{body{{margin:0}}}}</style></head><body><pre>{escaped}</pre></body></html>\n"
     )
@@ -136,9 +131,9 @@ mod tests {
         assert!(text.contains("ПОДРОБНЫЙ ПОШАГОВЫЙ РАСЧЁТ"));
         assert!(text.contains("Изделие: Хлеб «Злаковик новый»"));
         assert!(text.contains("Σ масса m_c = 119"));
-        assert!(text.contains("Формула (5)"));
+        assert!(text.contains("Средневзвешенная влажность сырья W_ср"));
         assert!(text.contains("ИТОГОВЫЙ ВЫХОД ИЗДЕЛИЯ"));
-        // итог контрольного примера — 168.14 кг (см. ui_test.go/gui_test.go)
+        // итог базового примера: 168.14 кг (см. ui_test.go/gui_test.go)
         assert!(text.contains("168.14 кг"), "{text}");
         assert!(text.contains("Считать: Сухарики"));
     }

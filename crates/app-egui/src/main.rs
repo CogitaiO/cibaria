@@ -1,6 +1,6 @@
-//! Cibaria: лабораторные расчёты на egui/eframe.
+//! Cibaria: расчёты состава и выхода на egui/eframe.
 //!
-//! Оболочка: вкладки работ, нижняя строка состояния, экраны модулей.
+//! Оболочка: вкладки режимов, нижняя строка состояния, экраны модулей.
 
 mod amino;
 mod bread;
@@ -37,7 +37,7 @@ fn main() -> eframe::Result {
             .with_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
             .with_min_inner_size([900.0, 620.0])
             .with_decorations(true)
-            .with_title("Cibaria — лабораторные расчёты"),
+            .with_title("Cibaria"),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
@@ -58,10 +58,10 @@ impl Mode {
     fn hints(self) -> &'static str {
         match self {
             Mode::Amino => {
-                "Enter — пересчёт · Ctrl+S — сохранить отчёт · Ctrl+V — вставить · Tab — переходы"
+                "Enter: пересчёт · Ctrl+S: сохранить отчёт · Ctrl+V: вставить · Tab: переходы"
             }
             Mode::Bread => {
-                "Enter — пересчёт · Ctrl+S — сохранить TXT · Ctrl+O — открыть рецептуру · Tab — переходы"
+                "Enter: пересчёт · Ctrl+S: сохранить TXT · Ctrl+O: открыть рецептуру · Tab: переходы"
             }
         }
     }
@@ -168,7 +168,7 @@ impl eframe::App for App {
                             .color(ACCENT_TEXT),
                     );
                     ui.label(
-                        RichText::new("лабораторные расчёты")
+                        RichText::new("состав и выход")
                             .size(11.0)
                             .color(TEXT_FAINT),
                     );
@@ -176,7 +176,7 @@ impl eframe::App for App {
                     if tab(
                         ui,
                         "КРАС и БЦ",
-                        "Работа 16 · белок сырья",
+                        "аминокислотный состав",
                         self.mode == Mode::Amino,
                     ) {
                         self.mode = Mode::Amino;
@@ -184,7 +184,7 @@ impl eframe::App for App {
                     if tab(
                         ui,
                         "BreadCalc",
-                        "выход хлеба · (4)–(15)",
+                        "выход и потери",
                         self.mode == Mode::Bread,
                     ) {
                         self.mode = Mode::Bread;

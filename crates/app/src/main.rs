@@ -1,6 +1,6 @@
-//! Cibaria — десктоп-приложение (Rust + gpui, запасной интерфейс).
+//! Cibaria: десктоп-приложение (Rust + gpui, запасной интерфейс).
 //!
-//! Режимы: Работа 16 (КРАС и БЦ белка сырья) и BreadCalc (выход хлеба).
+//! Режимы: КРАС и БЦ белка сырья и BreadCalc (выход изделия).
 
 mod app_view;
 mod bread;
@@ -23,7 +23,7 @@ fn main() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Cibaria — Work 16 · BreadCalc".into()),
+                    title: Some("Cibaria".into()),
                     ..Default::default()
                 }),
                 window_min_size: Some(size(px(1080.0), px(700.0))),

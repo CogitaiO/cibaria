@@ -1,7 +1,7 @@
 //! Экран BreadCalc: рецептура, параметры, группы и пошаговый расчёт.
 //!
-//! Ядро (`bread_core`) перенесено из Go-версии и сверено побайтово; этот
-//! модуль отвечает только за черновик, действия и отрисовку.
+//! Ядро (`bread_core`) перенесено из Go-версии; расчёты сверены на примерах.
+//! Этот модуль отвечает только за черновик, действия и отрисовку.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -149,7 +149,7 @@ impl BreadState {
         self.param_errors.clear();
 
         if self.rows.is_empty() {
-            self.error = Some("Рецептура пуста — добавьте хотя бы один вид сырья".into());
+            self.error = Some("Рецептура пуста. Добавьте хотя бы один вид сырья".into());
             return None;
         }
 
@@ -269,7 +269,7 @@ impl BreadState {
             || document.groups.len() != self.model.groups().len()
         {
             return Err(
-                "параметры или группы рецептуры не совпадают с текущей моделью формул".into(),
+                "параметры или группы рецептуры не совпадают с текущей моделью расчёта".into(),
             );
         }
         for param in &self.model.params {
@@ -521,10 +521,10 @@ impl BreadState {
     fn sidebar(&mut self, ui: &mut Ui) {
         ui.add_space(4.0);
         ui.label(RichText::new("BreadCalc").size(24.0).strong().color(ACCENT_TEXT));
-        theme::faint(ui, "выход изделия по формулам (4)–(15) методички");
+        theme::faint(ui, "расчёт выхода изделия");
         ui.add_space(16.0);
 
-        theme::section_title(ui, "Пресеты");
+        theme::section_title(ui, "Примеры рецептур");
         ui.add_space(4.0);
         let mut load_preset = None;
         let rows: Vec<(String, String)> = self
@@ -573,7 +573,7 @@ impl BreadState {
                 ui.label(RichText::new("Расчёт выхода изделия").size(22.0).strong());
                 theme::faint(
                     ui,
-                    "BreadCalc · методичка (4)–(15) · группы формул и пошаговый отчёт",
+                    "BreadCalc · выход изделия, потери и пошаговый отчёт",
                 );
             });
         };
@@ -865,7 +865,7 @@ impl BreadState {
                     ui.set_min_height(120.0);
                     ui.centered_and_justified(|ui| {
                         ui.label(
-                            RichText::new("Заполните рецептуру — шаги расчёта появятся здесь")
+                            RichText::new("Заполните рецептуру, и шаги расчёта появятся здесь")
                                 .size(15.0)
                                 .color(TEXT_DIM),
                         );
@@ -881,11 +881,7 @@ impl BreadState {
                 .filter(|step| step.formula.is_final)
                 .collect();
             for step in &finals {
-                let detail = if step.formula.reference.is_empty() {
-                    step.formula.id.clone()
-                } else {
-                    format!("{} · {}", step.formula.id, step.formula.reference)
-                };
+                let detail = step.formula.id.clone();
                 theme::metric(
                     ui,
                     &step.formula.title,
@@ -929,11 +925,7 @@ impl BreadState {
                 theme::section_title(ui, "Пошаговый расчёт");
                 ui.add_space(6.0);
                 for step in &outcome.result.steps {
-                    let head = if step.formula.reference.is_empty() {
-                        step.formula.title.clone()
-                    } else {
-                        format!("{} {}", step.formula.reference, step.formula.title)
-                    };
+                    let head = step.formula.title.clone();
                     ui.horizontal_top(|ui| {
                         let value_width = 110.0;
                         let title_width = (ui.available_width() - value_width - 10.0).max(120.0);
@@ -1116,7 +1108,7 @@ mod tests {
     }
 
     #[test]
-    fn report_matches_go_golden_byte_for_byte() {
+    fn report_matches_golden() {
         let state = state_with_preset(1);
         let outcome = state.outcome.expect("томатный хлеб считается");
         let golden = include_str!("../../bread-core/tests/golden/report_1.txt");

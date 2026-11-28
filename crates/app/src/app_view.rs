@@ -224,7 +224,7 @@ impl Calculator {
         self.active_preset = Some(idx);
         self.fill_fields(&inp);
         self.recalc();
-        self.flash(format!("Пресет загружен: {}", inp.name).into(), cx);
+        self.flash(format!("Пример загружен: {}", inp.name).into(), cx);
     }
 
     fn restore_history(&mut self, idx: usize, cx: &mut Context<Self>) {
@@ -615,7 +615,7 @@ impl Calculator {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_FAINT))
-                            .child("Работа 16 · аминокислотный скор и биологическая ценность белка сырья"),
+                            .child("Аминокислотный скор и биологическая ценность белка"),
                     ),
             )
             .child(
@@ -623,7 +623,7 @@ impl Calculator {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(section_title("Пресеты"))
+                    .child(section_title("Примеры состава"))
                     .children(preset_btns),
             )
             .child(
@@ -678,14 +678,14 @@ impl Calculator {
                                 div()
                                     .text_lg()
                                     .text_color(rgb(TEXT_DIM))
-                                    .child("Заполните исходные данные — результат появится здесь"),
+                                    .child("Заполните исходные данные, и результат появится здесь"),
                             )
                             .child(
                                 self.numeric(
                                     div()
                                         .text_xs()
                                         .text_color(rgb(TEXT_FAINT))
-                                        .child("AC = A_ki / A_кс · 100     КРАС = Σ(AC_i − AC_min) / 8     БЦ = 100 − КРАС"),
+                                        .child("Аминокислотный профиль и биологическая ценность"),
                                 ),
                             ),
                     ),
@@ -720,7 +720,7 @@ impl Calculator {
                     div()
                         .text_sm()
                         .text_color(rgb(TEXT))
-                        .child(format!("{} — AC {} %", r.limiting.name_ru(), fmt1(r.ac_min))),
+                        .child(format!("{}: AC {} %", r.limiting.name_ru(), fmt1(r.ac_min))),
                 )
                 .child(
                     div()
@@ -877,7 +877,7 @@ impl Calculator {
                     .child(div().w(px(90.0)).child("A_NI, МГ/100 Г"))
                     .child(div().w(px(64.0)).child("A_KI"))
                     .child(div().w(px(64.0)).child("AC, %"))
-                    .child(div().w(px(110.0)).child("ШКАЛА 0–200 %")),
+                    .child(div().w(px(110.0)).child("ШКАЛА 0-200 %")),
             )
             .children(rows)
             .child(
@@ -885,7 +885,7 @@ impl Calculator {
                     .pt_1p5()
                     .text_xs()
                     .text_color(rgb(TEXT_FAINT))
-                    .child("* лимитирующая аминокислота — минимальный скор; подсвечена янтарным"),
+                    .child("* лимитирующая аминокислота: минимальный скор, подсвечена янтарным"),
             )
     }
 
@@ -990,7 +990,7 @@ impl Calculator {
             .text_xs()
             .text_color(rgb(TEXT_FAINT))
             .child(
-                "Enter — пересчёт и следующий ввод · Tab — переходы · Ctrl+S — сохранить отчёт · Ctrl+V — вставить",
+                "Enter: пересчёт и следующий ввод · Tab: переходы · Ctrl+S: сохранить отчёт · Ctrl+V: вставить",
             )
             .when_some(self.status.clone(), |d, s| {
                 d.child(div().text_color(rgb(ACCENT_TEXT)).child(s))
@@ -1080,7 +1080,7 @@ fn ghost_btn(label: &'static str, cx: &mut Context<Calculator>, f: impl Fn(&mut 
 /// Сообщение для пустого/некорректного числового поля.
 fn placeholder_error(raw: &str) -> &'static str {
     if raw.trim().is_empty() {
-        "—"
+        "нет"
     } else {
         "не число"
     }

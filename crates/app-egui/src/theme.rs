@@ -204,7 +204,7 @@ pub fn metric(ui: &mut Ui, title: &str, value: &str, unit: &str, detail: &str) {
     });
 }
 
-/// Одна цифра после запятой (как в учебном примере: 50,9).
+/// Одна цифра после запятой (как в примере: 50,9).
 pub fn fmt1(v: f64) -> String {
     format!("{v:.1}").replace('.', ",")
 }
