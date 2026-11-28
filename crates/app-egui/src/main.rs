@@ -5,6 +5,7 @@
 mod amino;
 mod bread;
 mod files;
+mod recipes;
 mod theme;
 
 use eframe::egui::{self, vec2, Align, Layout, RichText, Ui};
@@ -71,6 +72,7 @@ struct App {
     mode: Mode,
     amino: amino::AminoState,
     bread: bread::BreadState,
+    recipes: recipes::UserRecipes,
     /// На fractional-scale Wayland winit иногда создаёт окно меньше
     /// запрошенного; возвращаем ему проектный размер после первого кадра.
     sized: u8,
@@ -93,6 +95,7 @@ impl App {
             mode: Mode::Amino,
             amino: amino::AminoState::new(),
             bread: bread::BreadState::new(),
+            recipes: recipes::UserRecipes::load(),
             sized: 0,
         }
     }
@@ -215,8 +218,8 @@ impl eframe::App for App {
             });
 
         match self.mode {
-            Mode::Amino => self.amino.ui(ui, &ctx),
-            Mode::Bread => self.bread.ui(ui, &ctx),
+            Mode::Amino => self.amino.ui(ui, &ctx, &mut self.recipes),
+            Mode::Bread => self.bread.ui(ui, &ctx, &mut self.recipes),
         }
     }
 }

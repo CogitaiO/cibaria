@@ -121,16 +121,6 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn model_uses_cibaria_extension() {
-        assert_eq!(Format::Model.extension(), "cibaria");
-    }
-}
-
 fn timestamp() -> String {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -153,4 +143,14 @@ fn timestamp() -> String {
         time % 3600 / 60,
         time % 60,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_uses_cibaria_extension() {
+        assert_eq!(Format::Model.extension(), "cibaria");
+    }
 }

@@ -18,6 +18,7 @@ use eframe::egui::{
 use eframe::egui::scroll_area::ScrollBarVisibility;
 
 use crate::files::{FileTask, Format};
+use crate::recipes::{BreadRecipe, UserRecipes};
 use crate::theme::{
     self, ACCENT, ACCENT_TEXT, CARD, CARD_BORDER, DANGER, FIELD_BORDER, RADIUS, RADIUS_SM, TEXT,
     TEXT_DIM, TEXT_FAINT,
@@ -286,12 +287,29 @@ impl BreadState {
 
     fn load_preset(&mut self, index: usize) {
         let preset = self.presets[index].clone();
+        self.load_recipe(
+            preset.name,
+            preset.desc,
+            &preset.recipe,
+            &preset.overrides,
+            &preset.groups,
+        );
         self.preset_idx = Some(index);
-        self.name = preset.name.to_string();
-        self.rows = preset.recipe.iter().map(Row::from_ingredient).collect();
+    }
+
+    fn load_recipe(
+        &mut self,
+        name: &str,
+        _desc: &str,
+        recipe: &[Ingredient],
+        overrides: &HashMap<String, f64>,
+        groups: &HashMap<String, bool>,
+    ) {
+        self.preset_idx = None;
+        self.name = name.to_string();
+        self.rows = recipe.iter().map(Row::from_ingredient).collect();
         for field in &mut self.params {
-            let value = preset
-                .overrides
+            let value = overrides
                 .get(&field.param.id)
                 .copied()
                 .unwrap_or(field.param.value);
@@ -302,11 +320,50 @@ impl BreadState {
             .groups()
             .into_iter()
             .map(|group| {
-                let enabled = preset.groups.get(&group).copied().unwrap_or(false);
+                let enabled = groups.get(&group).copied().unwrap_or(false);
                 (group, enabled)
             })
             .collect();
         self.recalc();
+    }
+
+    fn new_recipe(&mut self) {
+        self.preset_idx = None;
+        self.name.clear();
+        self.rows = vec![Row::empty()];
+        for field in &mut self.params {
+            field.value = theme::fmt_num(field.param.value);
+        }
+        self.groups = self.model.groups().into_iter().map(|group| (group, false)).collect();
+        self.error = None;
+        self.outcome = None;
+    }
+
+    fn save_user_recipe(&mut self, recipes: &mut UserRecipes) {
+        let Some((items, inputs)) = self.build_draft() else {
+            if self.error.is_none() {
+                self.error = Some("Проверьте рецептуру перед сохранением".into());
+            }
+            return;
+        };
+        if self.name.trim().is_empty() {
+            self.error = Some("Укажите название изделия".into());
+            return;
+        }
+        let recipe = BreadRecipe {
+            name: self.name.trim().to_string(),
+            desc: "моя рецептура".into(),
+            ingredients: items,
+            overrides: inputs.params,
+            groups: inputs.groups,
+        };
+        match recipes.add_bread(recipe) {
+            Ok(()) => {
+                self.preset_idx = None;
+                self.flash("Рецептура сохранена");
+            }
+            Err(error) => self.error = Some(error),
+        }
     }
 
     fn reset_defaults(&mut self) {
@@ -715,7 +772,7 @@ impl BreadState {
 
     // ── отрисовка ─────────────────────────────────────────────────────────
 
-    pub fn ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+    pub fn ui(&mut self, ui: &mut Ui, ctx: &egui::Context, recipes: &mut UserRecipes) {
         self.poll_tasks();
         if let Some(at) = self.status_at {
             if at.elapsed() > Duration::from_secs(5) {
@@ -735,7 +792,7 @@ impl BreadState {
                     .id_salt("bread-sidebar-scroll")
                     .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
                     .auto_shrink([false, false])
-                    .show(ui, |ui| self.sidebar(ui));
+                    .show(ui, |ui| self.sidebar(ui, recipes));
             });
 
         egui::Frame::NONE
@@ -930,7 +987,7 @@ impl BreadState {
         }
     }
 
-    fn sidebar(&mut self, ui: &mut Ui) {
+    fn sidebar(&mut self, ui: &mut Ui, recipes: &mut UserRecipes) {
         ui.add_space(4.0);
         ui.label(RichText::new("BreadCalc").size(24.0).strong().color(ACCENT_TEXT));
         theme::faint(ui, "расчёт выхода изделия");
@@ -954,6 +1011,62 @@ impl BreadState {
         }
         if let Some(index) = load_preset {
             self.load_preset(index);
+        }
+
+        ui.add_space(12.0);
+        ui.separator();
+        ui.add_space(8.0);
+        theme::section_title(ui, "Мои рецептуры");
+        ui.add_space(4.0);
+        if recipes.bread.is_empty() {
+            theme::faint(ui, "сохранённые рецептуры появятся здесь");
+        }
+        let user_rows: Vec<(String, String)> = recipes
+            .bread
+            .iter()
+            .map(|recipe| (recipe.name.clone(), recipe.desc.clone()))
+            .collect();
+        let mut load_user = None;
+        let mut remove_user = None;
+        for (index, (name, description)) in user_rows.iter().enumerate() {
+            let width = ui.available_width();
+            ui.horizontal(|ui| {
+                let choice_width = (width - 28.0).max(100.0);
+                if theme::choice(ui, choice_width, name, description, false).clicked() {
+                    load_user = Some(index);
+                }
+                if ui
+                    .add(egui::Button::new(RichText::new("×").color(TEXT_FAINT)).frame(false))
+                    .on_hover_text("Удалить рецептуру")
+                    .clicked()
+                {
+                    remove_user = Some(index);
+                }
+            });
+            ui.add_space(2.0);
+        }
+        if let Some(index) = load_user {
+            let recipe = recipes.bread[index].clone();
+            self.load_recipe(
+                &recipe.name,
+                &recipe.desc,
+                &recipe.ingredients,
+                &recipe.overrides,
+                &recipe.groups,
+            );
+        }
+        if let Some(index) = remove_user {
+            match recipes.remove_bread(index) {
+                Ok(()) => self.flash("Рецептура удалена"),
+                Err(error) => self.error = Some(error),
+            }
+        }
+        ui.add_space(6.0);
+        if ui.add(theme::outline("Сохранить текущую")).clicked() {
+            self.save_user_recipe(recipes);
+        }
+        if ui.add(theme::action("Новая")).clicked() {
+            self.new_recipe();
         }
 
         ui.add_space(14.0);

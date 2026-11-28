@@ -13,7 +13,10 @@ use eframe::egui::{
 use eframe::egui::scroll_area::ScrollBarVisibility;
 
 use crate::files::{FileTask, Format};
-use crate::theme::{self, ACCENT, ACCENT_TEXT, DANGER, RADIUS, RADIUS_SM, TEXT, TEXT_DIM, WARNING};
+use crate::recipes::{AminoRecipe, UserRecipes};
+use crate::theme::{
+    self, ACCENT, ACCENT_TEXT, DANGER, RADIUS, RADIUS_SM, TEXT, TEXT_DIM, TEXT_FAINT, WARNING,
+};
 
 const COL_GAP: f32 = 12.0;
 const COL_NAME: f32 = 165.0;
@@ -80,9 +83,33 @@ impl AminoState {
 
     fn load_result(&mut self, result: &CalcResult) {
         let input = result.input.clone();
+        self.load_input(input);
+    }
+
+    fn load_input(&mut self, input: Input) {
         self.active_preset = None;
         self.fill(&input);
         self.recalc();
+    }
+
+    fn save_user_recipe(&mut self, recipes: &mut UserRecipes) {
+        let Some(input) = self.build_input() else {
+            self.banner = Some("Проверьте поля перед сохранением".into());
+            return;
+        };
+        if input.name.trim().is_empty() {
+            self.banner = Some("Укажите название сырья".into());
+            return;
+        }
+        let recipe = AminoRecipe::from_input(
+            input.name.clone(),
+            "моя рецептура".into(),
+            &input,
+        );
+        match recipes.add_amino(recipe) {
+            Ok(()) => self.flash("Рецептура сохранена"),
+            Err(error) => self.banner = Some(error),
+        }
     }
 
     fn reset(&mut self) {
@@ -210,7 +237,7 @@ impl AminoState {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+    pub fn ui(&mut self, ui: &mut Ui, ctx: &egui::Context, recipes: &mut UserRecipes) {
         self.poll_task();
         if let Some(at) = self.status_at {
             if at.elapsed() > Duration::from_secs(5) {
@@ -230,7 +257,7 @@ impl AminoState {
                     .id_salt("amino-sidebar-scroll")
                     .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
                     .auto_shrink([false, false])
-                    .show(ui, |ui| self.sidebar(ui));
+                    .show(ui, |ui| self.sidebar(ui, recipes));
             });
 
         egui::Frame::NONE
@@ -261,7 +288,7 @@ impl AminoState {
             });
     }
 
-    fn sidebar(&mut self, ui: &mut Ui) {
+    fn sidebar(&mut self, ui: &mut Ui, recipes: &mut UserRecipes) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("КРАС").size(26.0).strong().color(ACCENT_TEXT));
@@ -290,6 +317,56 @@ impl AminoState {
         }
         if let Some(index) = load_preset {
             self.load_preset(index);
+        }
+
+        ui.add_space(12.0);
+        ui.separator();
+        ui.add_space(8.0);
+        theme::section_title(ui, "Мои рецептуры");
+        ui.add_space(4.0);
+        if recipes.amino.is_empty() {
+            theme::faint(ui, "сохранённые рецептуры появятся здесь");
+        }
+        let user_rows: Vec<(String, String)> = recipes
+            .amino
+            .iter()
+            .map(|recipe| (recipe.name.clone(), recipe.note.clone()))
+            .collect();
+        let mut load_user = None;
+        let mut remove_user = None;
+        for (index, (name, note)) in user_rows.iter().enumerate() {
+            let width = ui.available_width();
+            ui.horizontal(|ui| {
+                let choice_width = (width - 28.0).max(100.0);
+                if theme::choice(ui, choice_width, name, note, false).clicked() {
+                    load_user = Some(index);
+                }
+                if ui
+                    .add(egui::Button::new(RichText::new("×").color(TEXT_FAINT)).frame(false))
+                    .on_hover_text("Удалить рецептуру")
+                    .clicked()
+                {
+                    remove_user = Some(index);
+                }
+            });
+            ui.add_space(2.0);
+        }
+        if let Some(index) = load_user {
+            let input = recipes.amino[index].to_input();
+            self.load_input(input);
+        }
+        if let Some(index) = remove_user {
+            match recipes.remove_amino(index) {
+                Ok(()) => self.flash("Рецептура удалена"),
+                Err(error) => self.banner = Some(error),
+            }
+        }
+        ui.add_space(6.0);
+        if ui.add(theme::outline("Сохранить текущую")).clicked() {
+            self.save_user_recipe(recipes);
+        }
+        if ui.add(theme::action("Новая")).clicked() {
+            self.reset();
         }
 
         ui.add_space(14.0);
