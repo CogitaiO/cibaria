@@ -1,0 +1,25 @@
+[package]
+name = "amino-calc-egui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Лабораторные расчёты: новый интерфейс на egui/eframe"
+
+[[bin]]
+name = "amino-calc-egui"
+path = "src/main.rs"
+
+[dependencies]
+amino-core = { workspace = true }
+bread-core = { workspace = true }
+eframe = { version = "0.37", default-features = false, features = [
+    "glow",
+    "wayland",
+    "x11",
+    "default_fonts",
+    "clipboard",
+    "accesskit",
+    "system_fonts",
+] }
+winit = "0.30.13"
+rfd = "0.18"
