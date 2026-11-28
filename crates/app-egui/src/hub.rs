@@ -1,17 +1,21 @@
 //! Стартовый экран: выбор и создание рабочей папки.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use eframe::egui::scroll_area::ScrollBarVisibility;
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Color32, FontId, Layout, RichText, Sense, Stroke, StrokeKind,
+    self, pos2, vec2, Align, Align2, Color32, Layout, RichText, Sense, Shadow, Stroke, StrokeKind,
     Ui,
 };
 use workspace_core::{dir_is_empty, has_manifest, Workspace};
 
 use crate::files::FileTask;
+use crate::icons::{self, Icon, IconButton};
 use crate::recent::{RecentWorkspace, RecentWorkspaces};
-use crate::theme::{self, ACCENT_TEXT, CARD, CARD_BORDER, DANGER, HOVER, TEXT_FAINT};
+use crate::theme::{
+    self, ACCENT, ACCENT_TEXT, CARD, CARD_BORDER, CARD_SHADOW, DANGER, HOVER, TEXT_DIM, TEXT_FAINT,
+};
 
 const CONTENT_MAX_WIDTH: f32 = 1000.0;
 const SIDE_MARGIN: f32 = 40.0;
@@ -34,8 +38,11 @@ pub struct Hub {
     pick: Option<FileTask<PathBuf>>,
     pick_mode: PickMode,
     pending_init: Option<PathBuf>,
+    init_opened_at: Instant,
     pending_open: Option<PathBuf>,
     error: Option<String>,
+    search_open: bool,
+    filter: String,
 }
 
 impl Hub {
@@ -45,8 +52,11 @@ impl Hub {
             pick: None,
             pick_mode: PickMode::Create,
             pending_init: None,
+            init_opened_at: Instant::now(),
             pending_open: None,
             error: None,
+            search_open: false,
+            filter: String::new(),
         }
     }
 
@@ -73,6 +83,9 @@ impl Hub {
         egui::Frame::NONE
             .fill(theme::CANVAS.resolve())
             .show(ui, |ui| {
+                // Атмосфера живёт под ScrollArea: при прокрутке свет и мотив
+                // остаются на месте, а не едут вместе с карточками.
+                theme::paint_atmosphere(ui.painter(), ui.max_rect());
                 egui::ScrollArea::vertical()
                     .id_salt("hub-scroll")
                     .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
@@ -80,7 +93,7 @@ impl Hub {
                     .show(ui, |ui| {
                         let inner_width = (ui.available_width() - SIDE_MARGIN * 2.0).max(0.0);
                         let content_width = inner_width.min(CONTENT_MAX_WIDTH);
-                        ui.add_space(72.0);
+                        ui.add_space(66.0);
                         ui.horizontal(|ui| {
                             ui.add_space(
                                 SIDE_MARGIN + (inner_width - content_width).max(0.0) * 0.5,
@@ -127,36 +140,57 @@ impl Hub {
         ui.add_space(2.0);
         ui.label(
             RichText::new("Cibaria")
-                .size(34.0)
-                .strong()
+                .font(theme::display(40.0))
                 .color(ACCENT_TEXT),
         );
-        ui.add_space(1.0);
+        ui.add_space(2.0);
         ui.label(
             RichText::new("Расчёты состава и выхода")
-                .size(13.0)
+                .font(theme::ui(13.0, 500))
                 .color(TEXT_FAINT),
         );
         ui.add_space(28.0);
         ui.label(
             RichText::new("Создайте папку или откройте недавнюю.")
-                .size(14.0)
-                .color(theme::TEXT_DIM),
+                .font(theme::ui(14.0, 400))
+                .color(TEXT_DIM),
         );
         ui.add_space(14.0);
+        let picking = self.pick.is_some();
+        let create_busy = picking && matches!(self.pick_mode, PickMode::Create);
+        let open_busy = picking && matches!(self.pick_mode, PickMode::Open);
         if ui
-            .add(theme::primary("Создать рабочую папку").wide())
+            .add(
+                theme::primary(if create_busy {
+                    "Выбор папки…"
+                } else {
+                    "Создать рабочую папку"
+                })
+                .icon(Icon::Plus)
+                .busy(create_busy)
+                .enabled(!picking)
+                .wide(),
+            )
             .clicked()
         {
             self.start_pick(ctx, PickMode::Create);
         }
         ui.add_space(8.0);
-        if ui.add(theme::outline("Открыть папку…").wide()).clicked() {
+        if ui
+            .add(
+                theme::outline(if open_busy {
+                    "Выбор папки…"
+                } else {
+                    "Открыть папку…"
+                })
+                .icon(Icon::Folder)
+                .busy(open_busy)
+                .enabled(!picking)
+                .wide(),
+            )
+            .clicked()
+        {
             self.start_pick(ctx, PickMode::Open);
-        }
-        if self.pick.is_some() {
-            ui.add_space(8.0);
-            theme::faint(ui, "Выбор папки…");
         }
         if let Some(error) = &self.error {
             ui.add_space(12.0);
@@ -166,9 +200,23 @@ impl Hub {
 
     fn recent_list(&mut self, ui: &mut Ui, action: &mut HubAction) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Недавние папки").size(18.0).strong());
+            ui.label(RichText::new("Недавние папки").font(theme::display(26.0)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 theme::theme_menu(ui);
+                if !self.recents.entries.is_empty() {
+                    let toggled = ui
+                        .add(
+                            IconButton::new(Icon::Search, "Поиск по имени или пути")
+                                .selected(self.search_open),
+                        )
+                        .clicked();
+                    if toggled {
+                        self.search_open = !self.search_open;
+                        if !self.search_open {
+                            self.filter.clear();
+                        }
+                    }
+                }
             });
         });
         ui.add_space(8.0);
@@ -178,7 +226,45 @@ impl Hub {
             return;
         }
 
-        let entries = self.recents.entries.clone();
+        if self.search_open {
+            ui.horizontal(|ui| {
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.filter)
+                        .hint_text("Найти папку по имени или пути…")
+                        .desired_width(f32::INFINITY),
+                );
+                if response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.search_open = false;
+                    self.filter.clear();
+                }
+            });
+            ui.add_space(8.0);
+        }
+
+        let query = self.filter.trim().to_lowercase();
+        let entries: Vec<RecentWorkspace> = self
+            .recents
+            .entries
+            .iter()
+            .filter(|entry| {
+                query.is_empty()
+                    || entry.name.to_lowercase().contains(&query)
+                    || entry.path.to_lowercase().contains(&query)
+            })
+            .cloned()
+            .collect();
+        if entries.is_empty() {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.vertical_centered(|ui| {
+                    ui.add_space(14.0);
+                    theme::faint(ui, "Ничего не найдено. Измените запрос.");
+                    ui.add_space(14.0);
+                });
+            });
+            return;
+        }
+
         let width = ui.available_width();
         let mut remove = None;
         let mut open = None;
@@ -250,6 +336,7 @@ impl Hub {
         } else {
             self.error = None;
             self.pending_init = Some(path);
+            self.init_opened_at = Instant::now();
         }
     }
 
@@ -257,25 +344,51 @@ impl Hub {
         let Some(path) = self.pending_init.clone() else {
             return;
         };
+        let progress = theme::overlay_progress(self.init_opened_at);
+        if progress < 1.0 {
+            ctx.request_repaint();
+        }
         let mut init = false;
         let mut cancel = false;
-        egui::Window::new("Новая рабочая папка")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        let modal = egui::Modal::new(egui::Id::unique("hub-init-modal"))
+            .frame(theme::modal_frame())
+            .backdrop_color(Color32::from_black_alpha(150))
             .show(ctx, |ui| {
-                ui.label("Папка:");
-                ui.label(RichText::new(path.display().to_string()).strong());
+                ui.set_width(440.0);
+                ui.set_opacity(progress);
+                ui.add_space((1.0 - progress) * 8.0);
+                ui.label(RichText::new("Новая рабочая папка").font(theme::display(24.0)));
+                ui.add_space(10.0);
+                if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                    ui.label(
+                        RichText::new(name)
+                            .font(theme::ui(15.0, 600))
+                            .color(ACCENT_TEXT),
+                    );
+                }
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(path.display().to_string())
+                            .font(theme::mono(11.5, 400))
+                            .color(TEXT_FAINT),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(path.display().to_string());
                 ui.add_space(8.0);
                 if !dir_is_empty(&path).unwrap_or(false) {
                     ui.label(
                         RichText::new("В папке уже есть файлы — они останутся на месте.")
+                            .font(theme::ui(12.0, 400))
                             .color(TEXT_FAINT),
                     );
                 }
-                ui.add_space(12.0);
+                ui.add_space(14.0);
                 ui.horizontal(|ui| {
-                    if ui.add(theme::primary("Создать папку")).clicked() {
+                    if ui
+                        .add(theme::primary("Создать папку").icon(Icon::Plus))
+                        .clicked()
+                    {
                         init = true;
                     }
                     if ui.add(theme::action("Отмена")).clicked() {
@@ -283,6 +396,9 @@ impl Hub {
                     }
                 });
             });
+        if modal.should_close() {
+            cancel = true;
+        }
         if init {
             let name = path
                 .file_name()
@@ -316,102 +432,112 @@ enum RecentAction {
 }
 
 fn empty_recents(ui: &mut Ui) {
-    theme::card_frame().show(ui, |ui| {
+    theme::card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.vertical_centered(|ui| {
-            ui.add_space(12.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(78.0, 56.0), Sense::hover());
-            paint_folder(ui.painter(), rect);
+            ui.add_space(14.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
+            icons::paint(
+                ui.painter(),
+                egui::Rect::from_center_size(rect.center(), vec2(52.0, 52.0)),
+                Icon::Folder,
+                ACCENT_TEXT.resolve(),
+            );
             ui.add_space(10.0);
-            ui.label(RichText::new("Пока нет рабочих папок").size(16.0).strong());
+            ui.label(RichText::new("Пока нет рабочих папок").font(theme::ui(16.0, 600)));
             ui.add_space(2.0);
             theme::faint(ui, "Создайте первую — она появится здесь.");
-            ui.add_space(12.0);
+            ui.add_space(14.0);
         });
     });
 }
 
-fn paint_folder(painter: &egui::Painter, rect: egui::Rect) {
-    let line = Color32::from_rgba_unmultiplied(0xBE, 0xC8, 0xFC, 150);
-    let fill = Color32::from_rgba_unmultiplied(0x8A, 0x9A, 0xE8, 28);
-    let tab =
-        egui::Rect::from_min_size(pos2(rect.left() + 5.0, rect.top() + 7.0), vec2(28.0, 18.0));
-    let body = egui::Rect::from_min_size(
-        pos2(rect.left() + 5.0, rect.top() + 17.0),
-        vec2(rect.width() - 10.0, rect.height() - 19.0),
-    );
-    painter.rect(tab, 4.0, fill, Stroke::new(1.5, line), StrokeKind::Inside);
-    painter.rect(
-        body,
-        7.0,
-        theme::CARD,
-        Stroke::new(1.5, line),
-        StrokeKind::Inside,
-    );
-    let center = body.center();
-    painter.line_segment(
-        [
-            pos2(center.x - 9.0, center.y),
-            pos2(center.x + 9.0, center.y),
-        ],
-        Stroke::new(1.5, line),
-    );
-    painter.line_segment(
-        [
-            pos2(center.x, center.y - 9.0),
-            pos2(center.x, center.y + 9.0),
-        ],
-        Stroke::new(1.5, line),
-    );
-}
-
 /// Одна недавняя папка. Вся строка открывает папку; «×» появляется при
-/// наведении и убирает её только из списка.
+/// наведении, фокусе или наведении на саму кнопку и убирает её только из списка.
 fn recent_row(ui: &mut Ui, entry: &RecentWorkspace, width: f32) -> RecentAction {
     let path = PathBuf::from(&entry.path);
     let missing = !has_manifest(&path);
     let (rect, row) = ui.allocate_exact_size(vec2(width, RECENT_ROW_HEIGHT), Sense::click());
     let remove_rect =
-        egui::Rect::from_center_size(pos2(rect.right() - 27.0, rect.center().y), vec2(26.0, 26.0));
-    let remove = ui
-        .interact(remove_rect, row.id.with("remove"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Убрать из недавних");
+        egui::Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(28.0, 28.0));
+    let remove_id = row.id.with("remove");
+    let show_remove =
+        row.hovered() || row.has_focus() || ui.memory(|memory| memory.has_focus(remove_id));
+    let remove = if show_remove {
+        ui.interact(remove_rect, remove_id, Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Убрать из недавних")
+    } else {
+        row.clone()
+    };
 
-    let hovered = row.hovered() || remove.hovered();
+    let hovered = row.hovered() || remove.hovered() || row.has_focus() || remove.has_focus();
+    let hover_t = ui.ctx().animate_bool_with_time(
+        row.id.with("hover"),
+        hovered,
+        crate::motion::duration(crate::motion::HOVER),
+    );
     let painter = ui.painter();
+    painter.add(
+        Shadow {
+            offset: [0, 2],
+            blur: 8,
+            spread: 0,
+            color: CARD_SHADOW.resolve(),
+        }
+        .as_shape(rect, theme::RADIUS_LG),
+    );
     painter.rect(
         rect,
         theme::RADIUS_LG,
-        if hovered { HOVER } else { CARD },
-        Stroke::new(1.0, if hovered { theme::ACCENT } else { CARD_BORDER }),
+        theme::lerp_color(CARD.resolve(), HOVER.resolve(), hover_t),
+        Stroke::new(
+            1.0,
+            if row.has_focus() || row.hovered() {
+                ACCENT.resolve()
+            } else {
+                CARD_BORDER.resolve()
+            },
+        ),
         StrokeKind::Inside,
     );
+    theme::paint_card_depth(painter, rect);
 
-    let pad = 16.0;
-    let text_width = (rect.width() - pad * 2.0 - 42.0).max(80.0);
-    let name_color = if missing { TEXT_FAINT } else { ACCENT_TEXT };
-    let name_rect = egui::Rect::from_min_size(
-        pos2(rect.left() + pad, rect.top() + 14.0),
-        vec2(text_width, 21.0),
+    let pad = 15.0;
+    let icon_rect = egui::Rect::from_center_size(
+        pos2(rect.left() + pad + 11.0, rect.center().y),
+        vec2(20.0, 20.0),
     );
+    icons::paint(
+        painter,
+        icon_rect,
+        Icon::Folder,
+        if missing {
+            TEXT_FAINT.resolve()
+        } else {
+            ACCENT_TEXT.resolve()
+        },
+    );
+    let text_left = rect.left() + pad + 34.0;
+    let text_width = (rect.right() - text_left - 46.0).max(80.0);
+    let name_color = if missing { TEXT_FAINT } else { ACCENT_TEXT };
+    let name_rect =
+        egui::Rect::from_min_size(pos2(text_left, rect.top() + 13.0), vec2(text_width, 21.0));
     let name_elided = theme::paint_line(
         painter,
         name_rect,
         &entry.name,
-        FontId::proportional(15.5),
+        theme::ui(15.5, 500),
         name_color,
         Align2::LEFT_CENTER,
     );
-    let path_rect = egui::Rect::from_min_size(
-        pos2(rect.left() + pad, rect.top() + 37.0),
-        vec2(text_width, 15.0),
-    );
+    let path_rect =
+        egui::Rect::from_min_size(pos2(text_left, rect.top() + 36.0), vec2(text_width, 15.0));
     let path_elided = theme::paint_line(
         painter,
         path_rect,
         &entry.path,
-        FontId::proportional(11.5),
+        theme::mono(11.0, 400),
         TEXT_FAINT,
         Align2::LEFT_CENTER,
     );
@@ -420,50 +546,47 @@ fn recent_row(ui: &mut Ui, entry: &RecentWorkspace, width: f32) -> RecentAction 
     } else {
         format!("{} {}", entry.documents, documents_word(entry.documents))
     };
-    let note_rect = egui::Rect::from_min_size(
-        pos2(rect.left() + pad, rect.top() + 54.0),
-        vec2(text_width, 15.0),
-    );
+    let note_rect =
+        egui::Rect::from_min_size(pos2(text_left, rect.top() + 53.0), vec2(text_width, 15.0));
     let note_elided = theme::paint_line(
         painter,
         note_rect,
         &note,
-        FontId::proportional(11.5),
+        theme::ui(11.5, 400),
         if missing { DANGER } else { TEXT_FAINT },
         Align2::LEFT_CENTER,
     );
 
     if hovered {
-        let color = if remove.hovered() { DANGER } else { TEXT_FAINT };
-        if remove.hovered() {
+        let active = remove.hovered() || remove.has_focus();
+        if active {
             painter.rect(
                 remove_rect,
                 theme::RADIUS_SM,
                 theme::DANGER_BG,
-                Stroke::NONE,
+                Stroke::new(1.0, theme::DANGER.resolve()),
                 StrokeKind::Inside,
             );
         }
-        theme::paint_line(
+        icons::paint(
             painter,
-            remove_rect,
-            "×",
-            FontId::proportional(16.0),
-            color,
-            Align2::CENTER_CENTER,
+            egui::Rect::from_center_size(remove_rect.center(), vec2(16.0, 16.0)),
+            Icon::Close,
+            if active {
+                DANGER.resolve()
+            } else {
+                TEXT_FAINT.resolve()
+            },
         );
     } else {
-        let chevron_rect = egui::Rect::from_center_size(
-            pos2(rect.right() - 27.0, rect.center().y),
-            vec2(26.0, 26.0),
-        );
-        theme::paint_line(
+        icons::paint(
             painter,
-            chevron_rect,
-            "›",
-            FontId::proportional(22.0),
-            ACCENT_TEXT,
-            Align2::CENTER_CENTER,
+            egui::Rect::from_center_size(
+                pos2(rect.right() - 28.0, rect.center().y),
+                vec2(16.0, 16.0),
+            ),
+            Icon::ChevronRight,
+            ACCENT_TEXT.resolve(),
         );
     }
 
@@ -477,7 +600,7 @@ fn recent_row(ui: &mut Ui, entry: &RecentWorkspace, width: f32) -> RecentAction 
     } else {
         row
     };
-    if remove.clicked() {
+    if show_remove && remove.clicked() {
         return RecentAction::Remove(path);
     }
     if !missing && row.clicked() {

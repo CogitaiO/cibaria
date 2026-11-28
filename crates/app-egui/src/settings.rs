@@ -1,10 +1,11 @@
 //! Пользовательские настройки Cibaria.
 //!
-//! Пока здесь только тема оформления. Файл лежит рядом с рецептурами и
-//! списком недавних папок и сохраняется атомарно.
+//! Файл лежит рядом с рецептурами и списком недавних папок и сохраняется
+//! атомарно. Новые поля получают `serde(default)`, поэтому старые настройки
+//! читаются без миграции, а сохранение темы не затирает остальные параметры.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -13,74 +14,98 @@ use crate::theme::Theme;
 const FILE_NAME: &str = "settings.json";
 const VERSION: u32 = 1;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Settings {
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    /// Отключить декоративные переходы; спиннеры занятости остаются.
     #[serde(default)]
-    version: u32,
-    #[serde(default)]
-    theme: String,
+    pub reduce_motion: bool,
+}
+
+fn default_version() -> u32 {
+    VERSION
+}
+
+fn default_theme() -> String {
+    Theme::SoftDark.slug().to_string()
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             version: VERSION,
-            theme: Theme::SoftDark.slug().to_string(),
+            theme: default_theme(),
+            reduce_motion: false,
         }
     }
 }
 
-pub fn load_theme() -> Theme {
+impl Settings {
+    pub fn theme(&self) -> Theme {
+        Theme::from_slug(&self.theme).unwrap_or(Theme::SoftDark)
+    }
+}
+
+pub fn load() -> Settings {
     let Some(path) = path() else {
-        return Theme::SoftDark;
+        return Settings::default();
     };
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Theme::SoftDark;
-        }
+    match read_from(&path) {
+        Ok(settings) => settings,
         Err(error) => {
-            eprintln!("Cibaria: не удалось прочитать {}: {error}", path.display());
-            return Theme::SoftDark;
+            if path.exists() {
+                eprintln!("Cibaria: настройки не прочитаны: {error}");
+            }
+            Settings::default()
         }
-    };
-    let settings = serde_json::from_str::<Settings>(&text).unwrap_or_default();
-    Theme::from_slug(&settings.theme).unwrap_or(Theme::SoftDark)
+    }
 }
 
 pub fn save_theme(theme: Theme) {
-    let Some(path) = path() else {
-        return;
-    };
+    update(|settings| settings.theme = theme.slug().to_string());
+}
+
+pub fn save_reduce_motion(reduce: bool) {
+    update(|settings| settings.reduce_motion = reduce);
+}
+
+fn update(mut update: impl FnMut(&mut Settings)) {
+    let mut settings = load();
+    update(&mut settings);
+    settings.version = VERSION;
+    if let Some(path) = path() {
+        if let Err(error) = write_to(&path, &settings) {
+            eprintln!("Cibaria: не удалось сохранить настройки: {error}");
+        }
+    }
+}
+
+fn read_from(path: &Path) -> Result<Settings, String> {
+    let text = fs::read_to_string(path)
+        .map_err(|error| format!("не удалось прочитать {}: {error}", path.display()))?;
+    serde_json::from_str::<Settings>(&text)
+        .map_err(|error| format!("не удалось разобрать {}: {error}", path.display()))
+}
+
+fn write_to(path: &Path, settings: &Settings) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        if let Err(error) = fs::create_dir_all(parent) {
-            eprintln!("Cibaria: не удалось создать {}: {error}", parent.display());
-            return;
-        }
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("не удалось создать {}: {error}", parent.display()))?;
     }
-    let settings = Settings {
-        version: VERSION,
-        theme: theme.slug().to_string(),
-    };
-    let data = match serde_json::to_vec_pretty(&settings) {
-        Ok(data) => data,
-        Err(error) => {
-            eprintln!("Cibaria: не удалось подготовить настройки: {error}");
-            return;
-        }
-    };
+    let data = serde_json::to_vec_pretty(settings)
+        .map_err(|error| format!("не удалось подготовить настройки: {error}"))?;
     let tmp = format!("{}.tmp", path.display());
-    if let Err(error) = fs::write(&tmp, data) {
-        eprintln!("Cibaria: не удалось записать {}: {error}", path.display());
-        return;
-    }
+    fs::write(&tmp, data)
+        .map_err(|error| format!("не удалось записать {}: {error}", path.display()))?;
     #[cfg(windows)]
     if path.exists() {
-        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path);
     }
-    if let Err(error) = fs::rename(&tmp, &path) {
-        eprintln!("Cibaria: не удалось сохранить {}: {error}", path.display());
-    }
+    fs::rename(&tmp, path)
+        .map_err(|error| format!("не удалось сохранить {}: {error}", path.display()))
 }
 
 fn path() -> Option<PathBuf> {
@@ -88,4 +113,39 @@ fn path() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
     Some(base.join("cibaria").join(FILE_NAME))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "cibaria-settings-{tag}-{}.json",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn reduce_motion_survives_write_and_read() {
+        let path = temp_path("motion");
+        let mut settings = Settings::default();
+        settings.reduce_motion = true;
+        settings.theme = Theme::Warm.slug().to_string();
+        write_to(&path, &settings).unwrap();
+        let restored = read_from(&path).unwrap();
+        assert!(restored.reduce_motion);
+        assert_eq!(restored.theme(), Theme::Warm);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn old_settings_without_new_fields_still_load() {
+        let path = temp_path("old");
+        fs::write(&path, r#"{"version":1,"theme":"black"}"#).unwrap();
+        let restored = read_from(&path).unwrap();
+        assert_eq!(restored.theme(), Theme::Black);
+        assert!(!restored.reduce_motion);
+        let _ = fs::remove_file(path);
+    }
 }

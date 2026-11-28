@@ -1,10 +1,12 @@
 //! Темы Cibaria: палитры, токены и кадры egui.
 
 use std::cell::Cell;
+use std::sync::Arc;
 
 use eframe::egui::{
-    self, pos2, vec2, Align2, Button, Color32, FontId, Frame, Margin, Painter, Rect, Response,
-    RichText, Sense, Stroke, StrokeKind, Ui,
+    self, epaint::text::VariationCoords, pos2, vec2, Align2, Color32, FontData, FontDefinitions,
+    FontFamily, FontId, FontTweak, Frame, Margin, Painter, Rect, Response, RichText, Sense, Shadow,
+    Stroke, StrokeKind, Ui, WidgetInfo,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +46,35 @@ impl Theme {
             Self::Warm => WARM,
         }
     }
+
+    /// Три кружка для меню темы: фон, карточка, акцент.
+    pub fn swatches(self) -> [Color32; 3] {
+        let p = self.palette();
+        [p.canvas, p.card, p.accent]
+    }
+}
+
+/// Расчётный режим. Его акцент — второй акцент поверх темы, не замена.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Amino,
+    Bread,
+}
+
+impl Mode {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Amino => "КРАС и БЦ",
+            Self::Bread => "BreadCalc",
+        }
+    }
+
+    pub const fn eyebrow(self) -> &'static str {
+        match self {
+            Self::Amino => "РЕЖИМ · КРАС/БЦ",
+            Self::Bread => "РЕЖИМ · BREADCALC",
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -71,6 +102,9 @@ struct Palette {
     warning: Color32,
     danger_bg: Color32,
     warning_bg: Color32,
+    card_top_highlight: Color32,
+    card_bottom_shade: Color32,
+    card_shadow: Color32,
 }
 
 const fn rgb(hex: u32) -> Color32 {
@@ -101,6 +135,9 @@ const SOFT_DARK: Palette = Palette {
     warning: rgb(0xF0C882),
     danger_bg: rgb(0x3D2933),
     warning_bg: rgb(0x3F3732),
+    card_top_highlight: Color32::from_rgba_unmultiplied_const(255, 255, 255, 10),
+    card_bottom_shade: Color32::from_black_alpha(28),
+    card_shadow: Color32::from_black_alpha(38),
 };
 
 const BLACK: Palette = Palette {
@@ -127,7 +164,64 @@ const BLACK: Palette = Palette {
     warning: rgb(0xF2C879),
     danger_bg: rgb(0x341E26),
     warning_bg: rgb(0x342B22),
+    card_top_highlight: Color32::from_rgba_unmultiplied_const(255, 255, 255, 12),
+    card_bottom_shade: Color32::from_black_alpha(40),
+    card_shadow: Color32::from_black_alpha(55),
 };
+
+#[derive(Clone, Copy)]
+struct ModePalette {
+    accent: Color32,
+    text: Color32,
+    soft: Color32,
+}
+
+const fn mode_palette(theme: Theme, mode: Mode) -> ModePalette {
+    match (theme, mode) {
+        (Theme::SoftDark, Mode::Amino) => ModePalette {
+            accent: rgb(0x8A9AE8),
+            text: rgb(0xBEC8FC),
+            soft: rgb(0x313447),
+        },
+        (Theme::Black, Mode::Amino) => ModePalette {
+            accent: rgb(0x9BA9FF),
+            text: rgb(0xC9D1FF),
+            soft: rgb(0x22243A),
+        },
+        (Theme::Warm, Mode::Amino) => ModePalette {
+            accent: rgb(0x8FA2F2),
+            text: rgb(0xC9D1FF),
+            soft: rgb(0x2B2B3C),
+        },
+        (Theme::SoftDark, Mode::Bread) => ModePalette {
+            accent: rgb(0xD9A066),
+            text: rgb(0xF2C996),
+            soft: rgb(0x3B332A),
+        },
+        (Theme::Black, Mode::Bread) => ModePalette {
+            accent: rgb(0xE0A96D),
+            text: rgb(0xF7D9A3),
+            soft: rgb(0x332A20),
+        },
+        (Theme::Warm, Mode::Bread) => ModePalette {
+            accent: rgb(0xE0A96D),
+            text: rgb(0xF7D9A3),
+            soft: rgb(0x3A3024),
+        },
+    }
+}
+
+pub fn mode_accent(mode: Mode) -> Color32 {
+    mode_palette(current_theme(), mode).accent
+}
+
+pub fn mode_text(mode: Mode) -> Color32 {
+    mode_palette(current_theme(), mode).text
+}
+
+pub fn mode_soft(mode: Mode) -> Color32 {
+    mode_palette(current_theme(), mode).soft
+}
 
 const WARM: Palette = Palette {
     canvas: rgb(0x16120F),
@@ -153,6 +247,9 @@ const WARM: Palette = Palette {
     warning: rgb(0xE9C27B),
     danger_bg: rgb(0x3A2323),
     warning_bg: rgb(0x3A3024),
+    card_top_highlight: Color32::from_rgba_unmultiplied_const(255, 255, 255, 9),
+    card_bottom_shade: Color32::from_black_alpha(28),
+    card_shadow: Color32::from_black_alpha(36),
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -180,6 +277,9 @@ enum Token {
     Warning,
     DangerBg,
     WarningBg,
+    CardTopHighlight,
+    CardBottomShade,
+    CardShadow,
 }
 
 impl Palette {
@@ -208,6 +308,9 @@ impl Palette {
             Token::Warning => self.warning,
             Token::DangerBg => self.danger_bg,
             Token::WarningBg => self.warning_bg,
+            Token::CardTopHighlight => self.card_top_highlight,
+            Token::CardBottomShade => self.card_bottom_shade,
+            Token::CardShadow => self.card_shadow,
         }
     }
 }
@@ -273,13 +376,151 @@ pub const DANGER: ThemeColor = ThemeColor(Token::Danger);
 pub const WARNING: ThemeColor = ThemeColor(Token::Warning);
 pub const DANGER_BG: ThemeColor = ThemeColor(Token::DangerBg);
 pub const WARNING_BG: ThemeColor = ThemeColor(Token::WarningBg);
+pub const CARD_TOP_HIGHLIGHT: ThemeColor = ThemeColor(Token::CardTopHighlight);
+pub const CARD_BOTTOM_SHADE: ThemeColor = ThemeColor(Token::CardBottomShade);
+pub const CARD_SHADOW: ThemeColor = ThemeColor(Token::CardShadow);
+
+// ── Типографика ─────────────────────────────────────────────────────────────
+
+pub const UI_400: &str = "ui-400";
+pub const UI_500: &str = "ui-500";
+pub const UI_600: &str = "ui-600";
+pub const DISPLAY_600: &str = "display-600";
+pub const MONO_400: &str = "mono-400";
+pub const MONO_500: &str = "mono-500";
+
+fn family(name: &str) -> FontFamily {
+    FontFamily::Name(name.into())
+}
+
+/// Literata для «Cibaria» и заголовков экранов.
+pub fn display(size: f32) -> FontId {
+    FontId::new(size, family(DISPLAY_600))
+}
+
+/// Manrope с явным весом: 400, 500 или 600.
+pub fn ui(size: f32, weight: u16) -> FontId {
+    let name = match weight {
+        600.. => UI_600,
+        500 => UI_500,
+        _ => UI_400,
+    };
+    FontId::new(size, family(name))
+}
+
+/// IBM Plex Mono для чисел, формул и таблиц: 400 или 500.
+pub fn mono(size: f32, weight: u16) -> FontId {
+    FontId::new(
+        size,
+        family(if weight >= 500 { MONO_500 } else { MONO_400 }),
+    )
+}
+
+/// Подключает Manrope, Literata и IBM Plex Mono с fallback-цепочкой egui:
+/// emoji и редкие символы не должны превращаться в «тофу».
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+    let manrope = include_bytes!("../../../assets/fonts/Manrope-Variable.ttf");
+    let literata = include_bytes!("../../../assets/fonts/Literata-Variable.ttf");
+    let plex_regular = include_bytes!("../../../assets/fonts/IBMPlexMono-Regular.ttf");
+    let plex_medium = include_bytes!("../../../assets/fonts/IBMPlexMono-Medium.ttf");
+
+    let variable = |bytes: &'static [u8], coords: VariationCoords| {
+        FontData::from_static(bytes).tweak(FontTweak {
+            coords,
+            ..Default::default()
+        })
+    };
+    fonts.font_data.insert(
+        "manrope-400".into(),
+        Arc::new(variable(manrope, VariationCoords::new([(b"wght", 400.0)]))),
+    );
+    fonts.font_data.insert(
+        "manrope-500".into(),
+        Arc::new(variable(manrope, VariationCoords::new([(b"wght", 500.0)]))),
+    );
+    fonts.font_data.insert(
+        "manrope-600".into(),
+        Arc::new(variable(manrope, VariationCoords::new([(b"wght", 600.0)]))),
+    );
+    fonts.font_data.insert(
+        "literata-600".into(),
+        Arc::new(variable(
+            literata,
+            VariationCoords::new([(b"wght", 600.0), (b"opsz", 32.0)]),
+        )),
+    );
+    fonts.font_data.insert(
+        "plex-400".into(),
+        Arc::new(FontData::from_static(plex_regular)),
+    );
+    fonts.font_data.insert(
+        "plex-500".into(),
+        Arc::new(FontData::from_static(plex_medium)),
+    );
+
+    // Fallback берём из штатного набора egui: Ubuntu покрывает редкие
+    // символы, egui-icons — служебные глифы; system_fonts добавит emoji.
+    let fallback = |fonts: &FontDefinitions, base: &FontFamily, primary: &str| {
+        let mut chain = vec![primary.to_owned()];
+        if let Some(defaults) = fonts.families.get(base) {
+            chain.extend(defaults.iter().cloned());
+        }
+        // Hack из штатного набора покрывает стрелки и ●; Ubuntu — № и «»;
+        // system_fonts добавит emoji. Дубликаты не нужны.
+        if let Some(defaults) = fonts.families.get(&FontFamily::Monospace) {
+            for name in defaults {
+                if !chain.contains(name) {
+                    chain.push(name.clone());
+                }
+            }
+        }
+        chain
+    };
+    let ui_chain = fallback(&fonts, &FontFamily::Proportional, "manrope-400");
+    fonts.families.insert(family(UI_400), ui_chain);
+    fonts.families.insert(
+        family(UI_500),
+        fallback(&fonts, &FontFamily::Proportional, "manrope-500"),
+    );
+    fonts.families.insert(
+        family(UI_600),
+        fallback(&fonts, &FontFamily::Proportional, "manrope-600"),
+    );
+    fonts.families.insert(
+        family(DISPLAY_600),
+        fallback(&fonts, &FontFamily::Proportional, "literata-600"),
+    );
+    fonts.families.insert(
+        family(MONO_400),
+        fallback(&fonts, &FontFamily::Monospace, "plex-400"),
+    );
+    fonts.families.insert(
+        family(MONO_500),
+        fallback(&fonts, &FontFamily::Monospace, "plex-500"),
+    );
+
+    // Базовые семейства тоже ведём через новые шрифты: так системные
+    // контролы egui (подсказки, меню) выглядят согласованно.
+    fonts.families.insert(
+        FontFamily::Proportional,
+        fallback(&fonts, &FontFamily::Proportional, "manrope-400"),
+    );
+    fonts.families.insert(
+        FontFamily::Monospace,
+        fallback(&fonts, &FontFamily::Monospace, "plex-400"),
+    );
+
+    ctx.set_fonts(fonts);
+}
 
 pub const RADIUS_SM: u8 = 7;
 pub const RADIUS: u8 = 10;
 pub const RADIUS_LG: u8 = 14;
 
-/// Базовые визуалы и метрики для текущей темы.
+/// Базовые визуалы, шрифты и метрики для текущей темы.
 pub fn install(ctx: &egui::Context) {
+    install_fonts(ctx);
     apply_theme(ctx);
 }
 
@@ -287,6 +528,15 @@ fn apply_theme(ctx: &egui::Context) {
     let p = palette();
     ctx.set_theme(egui::ThemePreference::Dark);
     ctx.all_styles_mut(|style| {
+        style.text_styles = [
+            (egui::TextStyle::Body, ui(14.0, 400)),
+            (egui::TextStyle::Button, ui(13.5, 600)),
+            (egui::TextStyle::Small, ui(11.5, 400)),
+            (egui::TextStyle::Monospace, mono(12.5, 400)),
+            (egui::TextStyle::Heading, display(24.0)),
+        ]
+        .into();
+        style.animation_time = crate::motion::duration(0.12);
         style.visuals = egui::Visuals::dark();
         let v = &mut style.visuals;
         v.panel_fill = p.canvas;
@@ -336,40 +586,117 @@ pub fn set_theme(ctx: &egui::Context, theme: Theme) {
     ctx.request_repaint();
 }
 
+fn theme_row(ui: &mut Ui, theme: Theme, current: Theme) -> bool {
+    let width = ui.available_width().max(210.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::RadioButton,
+            ui.is_enabled(),
+            theme == current,
+            theme.label(),
+        )
+    });
+    let selected = theme == current;
+    let fill = if response.is_pointer_button_down_on() {
+        PRESSED.resolve()
+    } else if response.hovered() || response.has_focus() {
+        HOVER.resolve()
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, RADIUS_SM, fill);
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            RADIUS_SM,
+            Stroke::new(1.0, ACCENT.resolve()),
+            StrokeKind::Inside,
+        );
+    }
+
+    let x = rect.left() + 8.0;
+    for (index, color) in theme.swatches().into_iter().enumerate() {
+        let center = pos2(x + 6.0 + index as f32 * 13.0, rect.center().y);
+        ui.painter().circle_filled(center, 6.0, color);
+        ui.painter()
+            .circle_stroke(center, 6.0, Stroke::new(1.0, CARD_BORDER.resolve()));
+    }
+    let text_rect = Rect::from_min_max(
+        pos2(rect.left() + 54.0, rect.top()),
+        pos2(rect.right() - 26.0, rect.bottom()),
+    );
+    paint_line(
+        ui.painter(),
+        text_rect,
+        theme.label(),
+        self::ui(13.0, if selected { 600 } else { 400 }),
+        if selected { ACCENT_TEXT } else { TEXT },
+        Align2::LEFT_CENTER,
+    );
+    if selected {
+        crate::icons::paint(
+            ui.painter(),
+            Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(14.0, 14.0)),
+            crate::icons::Icon::Check,
+            ACCENT_TEXT.resolve(),
+        );
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Фон / карточка / акцент")
+        .clicked()
+}
+
 /// Компактное меню выбора темы для шапки.
 pub fn theme_menu(ui: &mut Ui) {
     let current = current_theme();
     let mut chosen = None;
-    ui.scope(|ui| {
-        let widgets = &mut ui.style_mut().visuals.widgets;
-        widgets.inactive.weak_bg_fill = FIELD.resolve();
-        widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_DIM.resolve());
-        widgets.inactive.bg_stroke = Stroke::new(1.0, FIELD_BORDER.resolve());
-        widgets.hovered.weak_bg_fill = HOVER.resolve();
-        widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT.resolve());
-        widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT.resolve());
-        widgets.active.weak_bg_fill = PRESSED.resolve();
-        widgets.active.fg_stroke = Stroke::new(1.0, TEXT.resolve());
-        widgets.active.bg_stroke = Stroke::new(1.0, ACCENT.resolve());
-        ui.menu_button("Тема", |ui| {
-            for theme in Theme::ALL {
-                if ui
-                    .selectable_label(theme == current, theme.label())
-                    .clicked()
-                {
-                    chosen = Some(theme);
-                    ui.close();
-                }
-            }
+    let mut reduce = !crate::motion::enabled();
+    let mut about = false;
+    let button = ui
+        .push_id("theme-menu-button", |ui| {
+            ui.add(
+                crate::icons::IconButton::new(crate::icons::Icon::Theme, "Оформление приложения")
+                    .size(17.0),
+            )
         })
-        .response
-        .on_hover_text("Оформление приложения");
+        .inner;
+    egui::Popup::menu(&button).show(|ui| {
+        ui.set_min_width(240.0);
+        for theme in Theme::ALL {
+            if theme_row(ui, theme, current) {
+                chosen = Some(theme);
+                ui.close();
+            }
+        }
+        ui.add_space(4.0);
+        ui.separator();
+        if ui
+            .checkbox(&mut reduce, "Уменьшить анимацию")
+            .on_hover_text("Отключить декоративные переходы")
+            .changed()
+        {
+            crate::motion::set_enabled(!reduce);
+            crate::settings::save_reduce_motion(reduce);
+            apply_theme(ui.ctx());
+            ui.ctx().request_repaint();
+        }
+        ui.add_space(2.0);
+        if ui.button("О Cibaria…").clicked() {
+            about = true;
+            ui.close();
+        }
     });
     if let Some(theme) = chosen {
         if theme != current {
             set_theme(ui.ctx(), theme);
             crate::settings::save_theme(theme);
+            crate::toast::success(ui.ctx(), "Тема изменена");
         }
+    }
+    if about {
+        crate::about::open(ui.ctx());
     }
 }
 
@@ -386,20 +713,143 @@ pub fn panel_frame() -> Frame {
         .stroke(Stroke::new(1.0, CARD_BORDER.resolve()))
 }
 
+/// Общая рамка модалок: карточка с более глубокой тенью.
+pub fn modal_frame() -> Frame {
+    card_frame().inner_margin(24).shadow(Shadow {
+        offset: [0, 4],
+        blur: 22,
+        spread: 0,
+        color: CARD_SHADOW.resolve(),
+    })
+}
+
+pub enum ConfirmAction {
+    Open,
+    Confirmed,
+    Cancelled,
+}
+
+/// Подтверждение destructive-действия. Escape и клик вне окна — отмена.
+pub fn confirm_modal(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    body: &str,
+    confirm_label: &str,
+    opened_at: std::time::Instant,
+) -> ConfirmAction {
+    let progress = overlay_progress(opened_at);
+    if progress < 1.0 {
+        ctx.request_repaint();
+    }
+    let mut confirmed = false;
+    let mut cancelled = false;
+    let modal = egui::Modal::new(egui::Id::unique(id))
+        .frame(modal_frame())
+        .backdrop_color(Color32::from_black_alpha(150))
+        .show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.set_opacity(progress);
+            ui.add_space((1.0 - progress) * 8.0);
+            ui.label(RichText::new(title).font(display(24.0)));
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(body)
+                    .font(self::ui(13.0, 400))
+                    .color(TEXT_DIM),
+            );
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if ui.add(danger_outline(confirm_label)).clicked() {
+                    confirmed = true;
+                }
+                if ui.add(action("Отмена")).clicked() {
+                    cancelled = true;
+                }
+            });
+        });
+    if modal.should_close() {
+        cancelled = true;
+    }
+    if confirmed {
+        ConfirmAction::Confirmed
+    } else if cancelled {
+        ConfirmAction::Cancelled
+    } else {
+        ConfirmAction::Open
+    }
+}
+
+/// 0…1 для появления модалки: fade + подъём 8 px за 200 мс.
+pub fn overlay_progress(started: std::time::Instant) -> f32 {
+    if !crate::motion::enabled() {
+        return 1.0;
+    }
+    (started.elapsed().as_secs_f32() / crate::motion::OVERLAY).clamp(0.0, 1.0)
+}
+
 pub fn card_frame() -> Frame {
     Frame::NONE
         .fill(CARD.resolve())
         .stroke(Stroke::new(1.0, CARD_BORDER.resolve()))
         .corner_radius(RADIUS_LG)
         .inner_margin(20)
+        .shadow(Shadow {
+            offset: [0, 2],
+            blur: 9,
+            spread: 0,
+            color: CARD_SHADOW.resolve(),
+        })
+}
+
+/// Карточка с глубиной: мягкая тень, светлая кромка сверху и тёмная снизу.
+pub fn card<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    let response = card_frame().show(ui, add_contents);
+    paint_card_depth(ui.painter(), response.response.rect);
+    response
+}
+
+/// Компактная карточка для плотных таблиц.
+pub fn card_compact<R>(
+    ui: &mut Ui,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let response = card_frame()
+        .inner_margin(egui::Margin::same(14))
+        .show(ui, add_contents);
+    paint_card_depth(ui.painter(), response.response.rect);
+    response
+}
+
+/// Глубина для карточек, нарисованных вручную (например, недавние папки).
+pub fn paint_card_depth(painter: &Painter, rect: Rect) {
+    let radius = RADIUS_LG as f32;
+    let top = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.center().y));
+    let bottom = Rect::from_min_max(pos2(rect.min.x, rect.center().y), rect.max);
+    painter.with_clip_rect(top).rect_stroke(
+        rect.shrink(0.5),
+        radius,
+        Stroke::new(1.0, CARD_TOP_HIGHLIGHT.resolve()),
+        StrokeKind::Inside,
+    );
+    painter.with_clip_rect(bottom).rect_stroke(
+        rect.shrink(0.5),
+        radius,
+        Stroke::new(1.0, CARD_BOTTOM_SHADE.resolve()),
+        StrokeKind::Inside,
+    );
 }
 
 pub fn faint(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text).size(12.0).color(TEXT_FAINT));
+    ui.label(
+        RichText::new(text)
+            .font(self::ui(12.0, 400))
+            .color(TEXT_FAINT),
+    );
 }
 
 pub fn section_title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(16.0).strong());
+    ui.label(RichText::new(text).font(self::ui(16.0, 600)));
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -418,153 +868,279 @@ pub struct ThemedButton<'a> {
     text: &'a str,
     kind: ButtonKind,
     wide: bool,
+    enabled: bool,
+    busy: bool,
+    icon: Option<crate::icons::Icon>,
 }
 
-impl ThemedButton<'_> {
+impl<'a> ThemedButton<'a> {
     /// Растянуть кнопку на доступную ширину.
     pub fn wide(mut self) -> Self {
         self.wide = true;
         self
     }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
+        self
+    }
+
+    pub fn icon(mut self, icon: crate::icons::Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+}
+
+pub(crate) fn lerp_color(from: Color32, to: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    Color32::from_rgba_unmultiplied(
+        mix(from.r(), to.r()),
+        mix(from.g(), to.g()),
+        mix(from.b(), to.b()),
+        mix(from.a(), to.a()),
+    )
+}
+
+struct ButtonColors {
+    fill: Color32,
+    stroke: Color32,
+    text: Color32,
+    hover_fill: Color32,
+    hover_stroke: Color32,
+    hover_text: Color32,
+}
+
+fn button_colors(kind: ButtonKind) -> ButtonColors {
+    match kind {
+        ButtonKind::Primary => ButtonColors {
+            fill: PRIMARY_BG.resolve(),
+            stroke: Color32::TRANSPARENT,
+            text: PRIMARY_TEXT.resolve(),
+            hover_fill: PRIMARY_HOVER.resolve(),
+            hover_stroke: Color32::TRANSPARENT,
+            hover_text: PRIMARY_TEXT.resolve(),
+        },
+        ButtonKind::Outline => ButtonColors {
+            fill: CARD.resolve(),
+            stroke: ACCENT.resolve(),
+            text: ACCENT_TEXT.resolve(),
+            hover_fill: HOVER.resolve(),
+            hover_stroke: ACCENT_TEXT.resolve(),
+            hover_text: TEXT.resolve(),
+        },
+        ButtonKind::Secondary => ButtonColors {
+            fill: FIELD.resolve(),
+            stroke: FIELD_BORDER.resolve(),
+            text: TEXT_DIM.resolve(),
+            hover_fill: HOVER.resolve(),
+            hover_stroke: ACCENT.resolve(),
+            hover_text: TEXT.resolve(),
+        },
+        ButtonKind::Ghost => ButtonColors {
+            fill: Color32::TRANSPARENT,
+            stroke: Color32::TRANSPARENT,
+            text: TEXT_DIM.resolve(),
+            hover_fill: HOVER.resolve(),
+            hover_stroke: Color32::TRANSPARENT,
+            hover_text: TEXT.resolve(),
+        },
+        ButtonKind::DangerOutline => ButtonColors {
+            fill: CARD.resolve(),
+            stroke: DANGER.resolve(),
+            text: DANGER.resolve(),
+            hover_fill: DANGER_BG.resolve(),
+            hover_stroke: DANGER.resolve(),
+            hover_text: DANGER.resolve(),
+        },
+    }
 }
 
 impl egui::Widget for ThemedButton<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
-        ui.scope(|ui| {
-            let widgets = &mut ui.style_mut().visuals.widgets;
-            match self.kind {
-                ButtonKind::Primary => {
-                    widgets.inactive.weak_bg_fill = PRIMARY_BG.resolve();
-                    widgets.inactive.fg_stroke = Stroke::new(1.0, PRIMARY_TEXT);
-                    widgets.inactive.bg_stroke = Stroke::NONE;
-                    widgets.hovered.weak_bg_fill = PRIMARY_HOVER.resolve();
-                    widgets.hovered.fg_stroke = Stroke::new(1.0, PRIMARY_TEXT);
-                    widgets.hovered.bg_stroke = Stroke::NONE;
-                    widgets.active.weak_bg_fill = PRIMARY_PRESSED.resolve();
-                    widgets.active.fg_stroke = Stroke::new(1.0, PRIMARY_TEXT);
-                    widgets.active.bg_stroke = Stroke::NONE;
-                }
-                ButtonKind::Outline => {
-                    widgets.inactive.weak_bg_fill = CARD.resolve();
-                    widgets.inactive.fg_stroke = Stroke::new(1.0, ACCENT_TEXT);
-                    widgets.inactive.bg_stroke = Stroke::new(1.0, ACCENT);
-                    widgets.hovered.weak_bg_fill = HOVER.resolve();
-                    widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
-                    widgets.hovered.bg_stroke = Stroke::new(1.5, ACCENT_TEXT);
-                    widgets.active.weak_bg_fill = PRESSED.resolve();
-                    widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
-                    widgets.active.bg_stroke = Stroke::new(1.5, ACCENT_TEXT);
-                }
-                ButtonKind::Secondary => {
-                    widgets.inactive.weak_bg_fill = FIELD.resolve();
-                    widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_DIM);
-                    widgets.inactive.bg_stroke = Stroke::new(1.0, FIELD_BORDER);
-                    widgets.hovered.weak_bg_fill = HOVER.resolve();
-                    widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
-                    widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
-                    widgets.active.weak_bg_fill = PRESSED.resolve();
-                    widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
-                    widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
-                }
-                ButtonKind::Ghost => {
-                    widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-                    widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_DIM);
-                    widgets.inactive.bg_stroke = Stroke::NONE;
-                    widgets.hovered.weak_bg_fill = HOVER.resolve();
-                    widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
-                    widgets.hovered.bg_stroke = Stroke::NONE;
-                    widgets.active.weak_bg_fill = PRESSED.resolve();
-                    widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
-                    widgets.active.bg_stroke = Stroke::NONE;
-                }
-                ButtonKind::DangerOutline => {
-                    widgets.inactive.weak_bg_fill = CARD.resolve();
-                    widgets.inactive.fg_stroke = Stroke::new(1.0, DANGER);
-                    widgets.inactive.bg_stroke = Stroke::new(1.0, DANGER);
-                    widgets.hovered.weak_bg_fill = DANGER_BG.resolve();
-                    widgets.hovered.fg_stroke = Stroke::new(1.0, DANGER);
-                    widgets.hovered.bg_stroke = Stroke::new(1.5, DANGER);
-                    widgets.active.weak_bg_fill = DANGER_BG.resolve();
-                    widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
-                    widgets.active.bg_stroke = Stroke::new(1.5, DANGER);
-                }
-            }
-            let mut text = RichText::new(self.text);
-            if self.kind == ButtonKind::Primary {
-                text = text.strong();
-            }
-            let width = if self.wide { ui.available_width() } else { 0.0 };
-            ui.add(
-                Button::new(text)
-                    .corner_radius(RADIUS)
-                    .min_size(vec2(width, 34.0)),
+        let allowed = self.enabled && ui.is_enabled();
+        if !allowed {
+            return ui
+                .scope(|ui| {
+                    ui.disable();
+                    self.body(ui, false)
+                })
+                .inner;
+        }
+        self.body(ui, true)
+    }
+}
+
+impl ThemedButton<'_> {
+    fn body(self, ui: &mut Ui, enabled: bool) -> Response {
+        let colors = button_colors(self.kind);
+        let font = self::ui(13.5, 600);
+        let icon_gap = if self.icon.is_some() || self.busy {
+            25.0
+        } else {
+            0.0
+        };
+        let text_galley =
+            ui.painter()
+                .layout_no_wrap(self.text.to_owned(), font.clone(), colors.text);
+        let desired = (text_galley.size().x + icon_gap + 30.0).max(84.0);
+        let width = if self.wide {
+            ui.available_width().max(desired)
+        } else {
+            desired
+        };
+        let (rect, response) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
+        response.widget_info(|| {
+            WidgetInfo::labeled(
+                egui::Role::Button,
+                enabled,
+                if self.busy {
+                    format!("{} (занято)", self.text)
+                } else {
+                    self.text.to_owned()
+                },
             )
-        })
-        .inner
+        });
+
+        let hovered = enabled && response.hovered();
+        let pressed = enabled && response.is_pointer_button_down_on();
+        let hover_t = ui.ctx().animate_bool_with_time(
+            response.id.with("hover"),
+            hovered,
+            crate::motion::duration(crate::motion::HOVER),
+        );
+        let press_t = ui.ctx().animate_bool_with_time(
+            response.id.with("press"),
+            pressed,
+            crate::motion::duration(crate::motion::PRESS),
+        );
+        let mut fill = lerp_color(colors.fill, colors.hover_fill, hover_t);
+        let pressed_fill = match self.kind {
+            ButtonKind::Primary => PRIMARY_PRESSED.resolve(),
+            ButtonKind::DangerOutline => DANGER_BG.resolve(),
+            _ => PRESSED.resolve(),
+        };
+        fill = lerp_color(fill, pressed_fill, press_t);
+        let stroke_color = lerp_color(colors.stroke, colors.hover_stroke, hover_t);
+        let text_color = lerp_color(colors.text, colors.hover_text, hover_t);
+        if fill.a() > 0 {
+            ui.painter().rect(
+                rect,
+                RADIUS,
+                fill,
+                if stroke_color.a() > 0 {
+                    Stroke::new(1.0, stroke_color)
+                } else {
+                    Stroke::NONE
+                },
+                StrokeKind::Inside,
+            );
+        } else if stroke_color.a() > 0 {
+            ui.painter().rect_stroke(
+                rect.shrink(0.5),
+                RADIUS,
+                Stroke::new(1.0, stroke_color),
+                StrokeKind::Inside,
+            );
+        }
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                rect.shrink(1.5),
+                RADIUS - 1,
+                Stroke::new(1.0, ACCENT.resolve()),
+                StrokeKind::Inside,
+            );
+        }
+
+        let content_width = text_galley.size().x + icon_gap;
+        let left = rect.center().x - content_width * 0.5;
+        let offset_y = press_t * 1.0;
+        if self.busy {
+            let spinner_rect = Rect::from_center_size(
+                pos2(left + 7.0, rect.center().y + offset_y),
+                vec2(14.0, 14.0),
+            );
+            ui.put(
+                spinner_rect,
+                egui::Spinner::new().size(14.0).color(text_color),
+            );
+        } else if let Some(icon) = self.icon {
+            let icon_rect = Rect::from_center_size(
+                pos2(left + 8.0, rect.center().y + offset_y),
+                vec2(16.0, 16.0),
+            );
+            crate::icons::paint(ui.painter(), icon_rect, icon, text_color);
+        }
+        let label_rect = Rect::from_min_max(
+            pos2(left + icon_gap, rect.top() + offset_y),
+            pos2(rect.right() - 8.0, rect.bottom() + offset_y),
+        );
+        let elided = paint_line(
+            ui.painter(),
+            label_rect,
+            self.text,
+            font,
+            text_color,
+            Align2::LEFT_CENTER,
+        );
+        let response = if elided {
+            response.on_hover_text(self.text)
+        } else {
+            response
+        };
+
+        if enabled {
+            response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            response
+        }
+    }
+}
+
+fn themed(text: &str, kind: ButtonKind) -> ThemedButton<'_> {
+    ThemedButton {
+        text,
+        kind,
+        wide: false,
+        enabled: true,
+        busy: false,
+        icon: None,
     }
 }
 
 pub fn primary(text: &str) -> ThemedButton<'_> {
-    ThemedButton {
-        text,
-        kind: ButtonKind::Primary,
-        wide: false,
-    }
+    themed(text, ButtonKind::Primary)
 }
 
 pub fn outline(text: &str) -> ThemedButton<'_> {
-    ThemedButton {
-        text,
-        kind: ButtonKind::Outline,
-        wide: false,
-    }
+    themed(text, ButtonKind::Outline)
 }
 
 pub fn secondary(text: &str) -> ThemedButton<'_> {
-    ThemedButton {
-        text,
-        kind: ButtonKind::Secondary,
-        wide: false,
-    }
+    themed(text, ButtonKind::Secondary)
 }
 
 pub fn action(text: &str) -> ThemedButton<'_> {
-    ThemedButton {
-        text,
-        kind: ButtonKind::Ghost,
-        wide: false,
-    }
+    themed(text, ButtonKind::Ghost)
 }
 
 pub fn danger_outline(text: &str) -> ThemedButton<'_> {
-    ThemedButton {
-        text,
-        kind: ButtonKind::DangerOutline,
-        wide: false,
-    }
+    themed(text, ButtonKind::DangerOutline)
 }
 
-/// Маленькая «×» для удаления строки списка: подсвечивается красным.
+/// Маленькая корзина для удаления строки списка.
 pub fn remove_icon(ui: &mut Ui) -> Response {
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = vec2(5.0, 1.0);
-        let widgets = &mut ui.style_mut().visuals.widgets;
-        widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-        widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_FAINT);
-        widgets.inactive.bg_stroke = Stroke::NONE;
-        widgets.hovered.weak_bg_fill = DANGER_BG.resolve();
-        widgets.hovered.fg_stroke = Stroke::new(1.0, DANGER);
-        widgets.hovered.bg_stroke = Stroke::NONE;
-        widgets.active.weak_bg_fill = DANGER_BG.resolve();
-        widgets.active.fg_stroke = Stroke::new(1.0, DANGER);
-        widgets.active.bg_stroke = Stroke::NONE;
-        ui.add(
-            Button::new(RichText::new("×").size(15.0))
-                .corner_radius(RADIUS_SM)
-                .min_size(vec2(24.0, 24.0)),
-        )
-    })
-    .inner
+    ui.add(
+        crate::icons::IconButton::new(crate::icons::Icon::Trash, "Удалить рецептуру")
+            .danger()
+            .bare()
+            .size(15.0),
+    )
 }
 
 pub fn error_banner(ui: &mut Ui, text: &str) {
@@ -576,7 +1152,7 @@ pub fn error_banner(ui: &mut Ui, text: &str) {
             .inner_margin(Margin::symmetric(12, 9))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new(text).size(12.5).color(DANGER));
+                ui.label(RichText::new(text).font(self::ui(12.5, 400)).color(DANGER));
             });
     });
 }
@@ -587,14 +1163,20 @@ pub fn choice(ui: &mut Ui, width: f32, title: &str, subtitle: &str, selected: bo
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, title)
     });
-    let fill: Color32 = if response.is_pointer_button_down_on() {
-        PRESSED.resolve()
-    } else if response.hovered() {
-        HOVER.resolve()
-    } else if selected {
+    let hover_t = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        response.hovered(),
+        crate::motion::duration(crate::motion::HOVER),
+    );
+    let base = if selected {
         CARD.resolve()
     } else {
         Color32::TRANSPARENT
+    };
+    let fill: Color32 = if response.is_pointer_button_down_on() {
+        PRESSED.resolve()
+    } else {
+        lerp_color(base, HOVER.resolve(), hover_t)
     };
     let stroke = if response.has_focus() || selected || response.hovered() {
         Stroke::new(1.0, ACCENT)
@@ -611,7 +1193,7 @@ pub fn choice(ui: &mut Ui, width: f32, title: &str, subtitle: &str, selected: bo
         ui.painter(),
         title_rect,
         title,
-        FontId::proportional(13.5),
+        self::ui(13.5, 500),
         if selected { ACCENT_TEXT } else { TEXT },
         Align2::LEFT_CENTER,
     );
@@ -619,7 +1201,7 @@ pub fn choice(ui: &mut Ui, width: f32, title: &str, subtitle: &str, selected: bo
         ui.painter(),
         subtitle_rect,
         subtitle,
-        FontId::proportional(11.5),
+        self::ui(11.5, 400),
         TEXT_FAINT,
         Align2::LEFT_CENTER,
     );
@@ -628,6 +1210,229 @@ pub fn choice(ui: &mut Ui, width: f32, title: &str, subtitle: &str, selected: bo
         response.on_hover_text(format!("{title}\n{subtitle}"))
     } else {
         response
+    }
+}
+
+/// Крупная карточка режима для пустого состояния.
+pub fn mode_card(ui: &mut Ui, width: f32, mode: Mode, subtitle: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 76.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), mode.label())
+    });
+    let hovered = response.hovered() || response.has_focus();
+    let hover_t = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        hovered,
+        crate::motion::duration(crate::motion::HOVER),
+    );
+    let fill = if response.is_pointer_button_down_on() {
+        PRESSED.resolve()
+    } else {
+        lerp_color(CARD.resolve(), mode_soft(mode), hover_t)
+    };
+    ui.painter().rect(
+        rect,
+        RADIUS,
+        fill,
+        Stroke::new(
+            1.0,
+            if hovered {
+                mode_accent(mode)
+            } else {
+                CARD_BORDER.resolve()
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    let icon_rect =
+        Rect::from_center_size(pos2(rect.left() + 34.0, rect.center().y), vec2(26.0, 26.0));
+    crate::icons::paint(
+        ui.painter(),
+        icon_rect,
+        crate::icons::Icon::from_mode(mode),
+        mode_text(mode),
+    );
+    paint_line(
+        ui.painter(),
+        Rect::from_min_max(
+            pos2(rect.left() + 58.0, rect.top() + 12.0),
+            pos2(rect.right() - 12.0, rect.top() + 38.0),
+        ),
+        mode.label(),
+        self::ui(15.0, 600),
+        mode_text(mode),
+        Align2::LEFT_CENTER,
+    );
+    paint_line(
+        ui.painter(),
+        Rect::from_min_max(
+            pos2(rect.left() + 58.0, rect.top() + 38.0),
+            pos2(rect.right() - 12.0, rect.bottom() - 10.0),
+        ),
+        subtitle,
+        self::ui(11.5, 400),
+        TEXT_FAINT.resolve(),
+        Align2::LEFT_CENTER,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!("{} · {}", mode.label(), subtitle))
+}
+
+pub struct TabInfo<'a> {
+    pub mode: Mode,
+    pub title: &'a str,
+    pub subtitle: &'a str,
+    pub dirty: bool,
+    pub selected: bool,
+    pub width: f32,
+}
+
+pub struct TabResponse {
+    pub response: Response,
+    pub close: Response,
+    pub close_visible: bool,
+    pub rect: Rect,
+}
+
+/// Вкладка расчёта: иконка режима, заголовок, подзаголовок, точка
+/// несохранённых изменений и отдельная hit-area закрытия.
+pub fn tab(ui: &mut Ui, info: TabInfo<'_>) -> TabResponse {
+    let height = 48.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(info.width, height), Sense::click());
+    let close_rect =
+        Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(22.0, 22.0));
+    let hovered = response.hovered();
+    let selected = info.selected;
+    let close_id = response.id.with("close");
+    let show_close = selected
+        || hovered
+        || response.has_focus()
+        || ui.memory(|memory| memory.has_focus(close_id));
+    let close = if show_close {
+        ui.interact(close_rect, close_id, Sense::click())
+    } else {
+        response.clone()
+    };
+    let hover_t = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        hovered,
+        crate::motion::duration(crate::motion::HOVER),
+    );
+    let base = if selected {
+        mode_soft(info.mode)
+    } else {
+        Color32::TRANSPARENT
+    };
+    let fill = if response.is_pointer_button_down_on() {
+        PRESSED.resolve()
+    } else {
+        lerp_color(base, HOVER.resolve(), hover_t)
+    };
+    let stroke = if response.has_focus() {
+        Stroke::new(1.5, ACCENT.resolve())
+    } else if selected {
+        Stroke::new(1.0, mode_accent(info.mode))
+    } else if hovered {
+        Stroke::new(1.0, CARD_BORDER.resolve())
+    } else {
+        Stroke::NONE
+    };
+    ui.painter()
+        .rect(rect, RADIUS, fill, stroke, StrokeKind::Inside);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, info.title)
+    });
+
+    let icon_rect = Rect::from_center_size(
+        pos2(rect.left() + 18.0, rect.top() + 18.0),
+        vec2(16.0, 16.0),
+    );
+    crate::icons::paint(
+        ui.painter(),
+        icon_rect,
+        crate::icons::Icon::from_mode(info.mode),
+        if selected {
+            mode_text(info.mode)
+        } else {
+            mode_accent(info.mode)
+        },
+    );
+    let dot_space = if info.dirty { 10.0 } else { 0.0 };
+    let title_left = rect.left() + 32.0;
+    let title_right = rect.right() - 28.0 - dot_space;
+    let title_rect = Rect::from_min_max(
+        pos2(title_left, rect.top() + 6.0),
+        pos2(title_right, rect.top() + 26.0),
+    );
+    let title_elided = paint_line(
+        ui.painter(),
+        title_rect,
+        info.title,
+        self::ui(13.0, 600),
+        if selected {
+            mode_text(info.mode)
+        } else {
+            TEXT.resolve()
+        },
+        Align2::LEFT_CENTER,
+    );
+    if info.dirty {
+        ui.painter().circle_filled(
+            pos2(title_right + 5.0, rect.top() + 16.0),
+            3.0,
+            WARNING.resolve(),
+        );
+    }
+    paint_line(
+        ui.painter(),
+        Rect::from_min_max(
+            pos2(title_left, rect.top() + 24.0),
+            pos2(rect.right() - 28.0, rect.bottom() - 4.0),
+        ),
+        info.subtitle,
+        self::ui(10.5, 400),
+        TEXT_FAINT.resolve(),
+        Align2::LEFT_CENTER,
+    );
+
+    if show_close {
+        let active = close.hovered() || close.has_focus();
+        if active {
+            ui.painter().rect_filled(
+                close_rect,
+                RADIUS_SM,
+                if close.hovered() {
+                    DANGER_BG.resolve()
+                } else {
+                    HOVER.resolve()
+                },
+            );
+        }
+        crate::icons::paint(
+            ui.painter(),
+            Rect::from_center_size(close_rect.center(), vec2(13.0, 13.0)),
+            crate::icons::Icon::Close,
+            if active {
+                DANGER.resolve()
+            } else {
+                TEXT_FAINT.resolve()
+            },
+        );
+    }
+
+    let response = if title_elided {
+        response.on_hover_text(info.title)
+    } else {
+        response
+    };
+    TabResponse {
+        response: response.on_hover_cursor(egui::CursorIcon::PointingHand),
+        close: close
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Закрыть вкладку"),
+        close_visible: show_close,
+        rect,
     }
 }
 
@@ -654,24 +1459,169 @@ pub fn paint_line(
 }
 
 pub fn metric(ui: &mut Ui, title: &str, value: &str, unit: &str, detail: &str) {
-    card_frame().show(ui, |ui| {
+    card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).size(13.0).color(TEXT_DIM));
+        ui.label(
+            RichText::new(title)
+                .font(self::ui(13.0, 500))
+                .color(TEXT_DIM),
+        );
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::Label::new(
                     RichText::new(value)
-                        .size(32.0)
-                        .monospace()
+                        .font(self::mono(32.0, 500))
                         .color(ACCENT_TEXT),
                 )
                 .truncate(),
             )
             .on_hover_text(value);
-            ui.label(RichText::new(unit).color(TEXT_FAINT));
+            ui.label(
+                RichText::new(unit)
+                    .font(self::ui(14.0, 400))
+                    .color(TEXT_FAINT),
+            );
         });
         faint(ui, detail);
     });
+}
+
+/// Атмосфера стартового экрана и пустых состояний: один источник света,
+/// бледный мотив и тематическая деталь. Все слои — под контентом.
+pub fn paint_atmosphere(painter: &Painter, rect: Rect) {
+    let p = palette();
+    let theme = current_theme();
+    let center = pos2(
+        rect.left() + rect.width() * 0.78,
+        rect.top() + rect.height() * 0.10,
+    );
+    let radius = (rect.width().max(rect.height()) * 0.62).max(420.0);
+    let glow_alpha = match theme {
+        Theme::SoftDark => 12,
+        Theme::Black => 14,
+        Theme::Warm => 10,
+    };
+    let glow =
+        Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), glow_alpha);
+    radial_glow(painter, center, radius, glow);
+
+    // Бледные гексагоны — намёк на молекулу; не мешают тексту.
+    let line =
+        Color32::from_rgba_unmultiplied(p.text_faint.r(), p.text_faint.g(), p.text_faint.b(), 16);
+    let stroke = Stroke::new(1.0, line);
+    for (cx, cy, r, rotation) in [
+        (0.82, 0.34, 86.0, 0.0_f32),
+        (0.90, 0.54, 58.0, 0.35),
+        (0.74, 0.58, 42.0, 0.18),
+        (0.86, 0.14, 34.0, 0.0),
+    ] {
+        let center = pos2(
+            rect.left() + rect.width() * cx,
+            rect.top() + rect.height() * cy,
+        );
+        let points = hexagon(center, r, rotation);
+        painter.add(egui::Shape::closed_line(points, stroke));
+    }
+
+    if theme == Theme::Warm {
+        paint_paper_texture(painter, rect);
+    }
+}
+
+fn hexagon(center: egui::Pos2, radius: f32, rotation: f32) -> Vec<egui::Pos2> {
+    (0..6)
+        .map(|index| {
+            let angle = std::f32::consts::TAU * index as f32 / 6.0 + rotation;
+            pos2(
+                center.x + angle.cos() * radius,
+                center.y + angle.sin() * radius,
+            )
+        })
+        .collect()
+}
+
+fn radial_glow(painter: &Painter, center: egui::Pos2, radius: f32, color: Color32) {
+    let transparent = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0);
+    let mut mesh = egui::Mesh::default();
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv: egui::epaint::WHITE_UV,
+        color,
+    });
+    const STEPS: usize = 56;
+    for index in 0..=STEPS {
+        let angle = std::f32::consts::TAU * index as f32 / STEPS as f32;
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: pos2(
+                center.x + angle.cos() * radius,
+                center.y + angle.sin() * radius,
+            ),
+            uv: egui::epaint::WHITE_UV,
+            color: transparent,
+        });
+    }
+    for index in 1..=STEPS as u32 {
+        mesh.indices.extend_from_slice(&[0, index, index + 1]);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+fn paper_texture(painter: &Painter) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique("cibaria-paper-texture");
+    if let Some(handle) = painter
+        .ctx()
+        .data(|data| data.get_temp::<egui::TextureHandle>(id))
+    {
+        return Some(handle);
+    }
+    let mut pixels = Vec::with_capacity(96 * 96);
+    let mut seed = 0x9E37_79B9u32;
+    for _ in 0..96 * 96 {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let grain = ((seed >> 24) as u8) / 3 + 170;
+        pixels.push(Color32::from_rgb(grain, grain, grain));
+    }
+    let image = egui::ColorImage::new([96, 96], pixels);
+    let handle = painter.ctx().load_texture(
+        "cibaria-paper-texture",
+        image,
+        egui::TextureOptions::LINEAR_REPEAT,
+    );
+    painter
+        .ctx()
+        .data_mut(|data| data.insert_temp(id, handle.clone()));
+    Some(handle)
+}
+
+fn paint_paper_texture(painter: &Painter, rect: Rect) {
+    let Some(texture) = paper_texture(painter) else {
+        return;
+    };
+    let mut mesh = egui::Mesh::with_texture(texture.id());
+    let tint = Color32::from_rgba_unmultiplied(255, 255, 255, 10);
+    let uv = vec2(rect.width() / 96.0, rect.height() / 96.0);
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.left_top(),
+        uv: pos2(0.0, 0.0),
+        color: tint,
+    });
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.right_top(),
+        uv: pos2(uv.x, 0.0),
+        color: tint,
+    });
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.right_bottom(),
+        uv: pos2(uv.x, uv.y),
+        color: tint,
+    });
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.left_bottom(),
+        uv: pos2(0.0, uv.y),
+        color: tint,
+    });
+    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// Одна цифра после запятой (как в примере: 50,9).
@@ -744,6 +1694,32 @@ mod tests {
             assert!(contrast(p.danger, p.card) >= 4.5, "{theme:?}");
             assert!(contrast(p.danger, p.hover) >= 4.5, "{theme:?}");
             assert!(contrast(p.warning, p.warning_bg) >= 4.5, "{theme:?}");
+        }
+    }
+
+    #[test]
+    fn mode_colors_hold_contrast() {
+        for theme in Theme::ALL {
+            let p = theme.palette();
+            for mode in [Mode::Amino, Mode::Bread] {
+                let m = mode_palette(theme, mode);
+                assert!(
+                    contrast(m.text, m.soft) >= 4.5,
+                    "{theme:?}/{mode:?}: текст режима на мягкой подложке"
+                );
+                assert!(
+                    contrast(m.accent, m.soft) >= 4.5,
+                    "{theme:?}/{mode:?}: акцент режима на мягкой подложке"
+                );
+                assert!(
+                    contrast(m.text, p.card) >= 4.5,
+                    "{theme:?}/{mode:?}: текст режима на карточке"
+                );
+                assert!(
+                    contrast(m.accent, p.canvas) >= 4.5,
+                    "{theme:?}/{mode:?}: акцент режима на фоне"
+                );
+            }
         }
     }
 

@@ -5,23 +5,23 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use bread_core::recipe::DOCUMENT_VERSION;
 use bread_core::{
     aggregates, default_model, format_number, plain_report, presets, printable_html, CalcResult,
     Document, Formula, Ingredient, Inputs, Model, Param, Preset,
 };
-use eframe::egui::{
-    self, vec2, Align2, FontId, Label, RichText, Sense, Stroke, TextEdit, Ui,
-};
 use eframe::egui::scroll_area::ScrollBarVisibility;
+use eframe::egui::{self, vec2, Align2, Label, RichText, Sense, Stroke, TextEdit, Ui};
 
 use crate::files::{FileTask, Format};
+use crate::icons::{self, Icon};
+use crate::motion;
 use crate::recipes::{BreadRecipe, UserRecipes};
 use crate::theme::{
-    self, ACCENT, ACCENT_TEXT, CARD, CARD_BORDER, DANGER, FIELD_BORDER, RADIUS, RADIUS_SM, TEXT,
-    TEXT_DIM, TEXT_FAINT,
+    self, Mode, ACCENT, ACCENT_TEXT, CARD, CARD_BORDER, DANGER, FIELD_BORDER, RADIUS, RADIUS_SM,
+    TEXT, TEXT_DIM, TEXT_FAINT,
 };
 
 const ROW_GAP: f32 = 10.0;
@@ -46,7 +46,11 @@ impl Row {
     }
 
     fn empty() -> Self {
-        Self { name: String::new(), mass: String::new(), moisture: String::new() }
+        Self {
+            name: String::new(),
+            mass: String::new(),
+            moisture: String::new(),
+        }
     }
 }
 
@@ -183,7 +187,11 @@ impl ModelEditor {
     fn from_model(model: &Model) -> Self {
         Self {
             tab: EditorTab::Formulas,
-            formulas: model.formulas.iter().map(FormulaDraft::from_formula).collect(),
+            formulas: model
+                .formulas
+                .iter()
+                .map(FormulaDraft::from_formula)
+                .collect(),
             params: model.params.iter().map(ParamDraft::from_param).collect(),
             error: None,
         }
@@ -207,11 +215,7 @@ impl ModelEditor {
         if problems.is_empty() {
             Ok(model)
         } else {
-            Err(problems
-                .iter()
-                .take(6)
-                .map(ToString::to_string)
-                .collect())
+            Err(problems.iter().take(6).map(ToString::to_string).collect())
         }
     }
 
@@ -237,8 +241,6 @@ pub struct BreadState {
     error: Option<String>,
     row_errors: Vec<(usize, u8)>,
     param_errors: Vec<usize>,
-    status: Option<String>,
-    status_at: Option<Instant>,
     save_txt: Option<FileTask<PathBuf>>,
     save_html: Option<FileTask<PathBuf>>,
     save_json: Option<FileTask<PathBuf>>,
@@ -248,6 +250,8 @@ pub struct BreadState {
     open_model_task: Option<FileTask<Model>>,
     dirty: bool,
     model_revision: u64,
+    pending_delete: Option<usize>,
+    delete_opened_at: Instant,
 }
 
 impl BreadState {
@@ -256,9 +260,16 @@ impl BreadState {
         let params = model
             .params
             .iter()
-            .map(|param| DraftParam { value: theme::fmt_num(param.value), param: param.clone() })
+            .map(|param| DraftParam {
+                value: theme::fmt_num(param.value),
+                param: param.clone(),
+            })
             .collect();
-        let groups = model.groups().into_iter().map(|group| (group, false)).collect();
+        let groups = model
+            .groups()
+            .into_iter()
+            .map(|group| (group, false))
+            .collect();
         let mut this = Self {
             presets: presets(),
             model,
@@ -271,8 +282,6 @@ impl BreadState {
             error: None,
             row_errors: Vec::new(),
             param_errors: Vec::new(),
-            status: None,
-            status_at: None,
             save_txt: None,
             save_html: None,
             save_json: None,
@@ -282,6 +291,8 @@ impl BreadState {
             open_model_task: None,
             dirty: true,
             model_revision: 0,
+            pending_delete: None,
+            delete_opened_at: Instant::now(),
         };
         this.load_preset(0);
         this
@@ -340,12 +351,17 @@ impl BreadState {
         for field in &mut self.params {
             field.value = theme::fmt_num(field.param.value);
         }
-        self.groups = self.model.groups().into_iter().map(|group| (group, false)).collect();
+        self.groups = self
+            .model
+            .groups()
+            .into_iter()
+            .map(|group| (group, false))
+            .collect();
         self.error = None;
         self.outcome = None;
     }
 
-    fn save_user_recipe(&mut self, recipes: &mut UserRecipes) {
+    fn save_user_recipe(&mut self, recipes: &mut UserRecipes, ctx: &egui::Context) {
         let Some((items, inputs)) = self.build_draft() else {
             if self.error.is_none() {
                 self.error = Some("Проверьте рецептуру перед сохранением".into());
@@ -366,7 +382,7 @@ impl BreadState {
         match recipes.add_bread(recipe) {
             Ok(()) => {
                 self.preset_idx = None;
-                self.flash("Рецептура сохранена");
+                crate::toast::success(ctx, "Рецептура сохранена");
             }
             Err(error) => self.error = Some(error),
         }
@@ -439,11 +455,28 @@ impl BreadState {
         let groups = self.groups.iter().cloned().collect();
         Some((
             items,
-            Inputs { mc, sum_mw, cnt: self.rows.len(), params: values, groups },
+            Inputs {
+                mc,
+                sum_mw,
+                cnt: self.rows.len(),
+                params: values,
+                groups,
+            },
         ))
     }
 
-    fn recalc(&mut self) {
+    /// Явный расчёт: кнопка, Enter или загрузка примера.
+    pub fn recalc(&mut self) {
+        self.calculate();
+    }
+
+    /// Живой расчёт при правке поля. Истории в BreadCalc нет, поведение
+    /// результата то же, но точки вызова отделены от явного расчёта.
+    pub fn recalc_live(&mut self) {
+        self.calculate();
+    }
+
+    fn calculate(&mut self) {
         self.error = None;
         let Some((items, inputs)) = self.build_draft() else {
             self.outcome = None;
@@ -527,7 +560,11 @@ impl BreadState {
 
         self.preset_idx = None;
         self.name = document.name;
-        self.rows = document.ingredients.iter().map(Row::from_ingredient).collect();
+        self.rows = document
+            .ingredients
+            .iter()
+            .map(Row::from_ingredient)
+            .collect();
         for field in &mut self.params {
             let value = document.parameters[&field.param.id];
             field.value = theme::fmt_num(value);
@@ -557,15 +594,6 @@ impl BreadState {
     }
 
     // ── действия ──────────────────────────────────────────────────────────
-
-    pub fn status(&self) -> Option<&str> {
-        self.status.as_deref()
-    }
-
-    fn flash(&mut self, text: impl Into<String>) {
-        self.status = Some(text.into());
-        self.status_at = Some(Instant::now());
-    }
 
     pub fn recalc_from_ui(&mut self) {
         self.recalc();
@@ -656,8 +684,11 @@ impl BreadState {
     }
 
     pub fn document_for_workspace(&mut self) -> Result<Document, String> {
-        self.build_document()
-            .ok_or_else(|| self.error.clone().unwrap_or_else(|| "Проверьте рецептуру".into()))
+        self.build_document().ok_or_else(|| {
+            self.error
+                .clone()
+                .unwrap_or_else(|| "Проверьте рецептуру".into())
+        })
     }
 
     pub fn apply_workspace_document(&mut self, document: Document) -> Result<(), String> {
@@ -712,7 +743,7 @@ impl BreadState {
             return;
         };
         ctx.copy_text(outcome.report.clone());
-        self.flash("Отчёт скопирован в буфер обмена");
+        crate::toast::success(ctx, "Скопировано");
     }
 
     pub fn save_txt(&mut self, ctx: &egui::Context) {
@@ -749,10 +780,12 @@ impl BreadState {
             return;
         }
         match self.document_for_save() {
-            Ok(bytes) => match FileTask::spawn(ctx, move || Format::Json.save("receptura", bytes)) {
-                Ok(task) => self.save_json = Some(task),
-                Err(error) => self.error = Some(error),
-            },
+            Ok(bytes) => {
+                match FileTask::spawn(ctx, move || Format::Json.save("receptura", bytes)) {
+                    Ok(task) => self.save_json = Some(task),
+                    Err(error) => self.error = Some(error),
+                }
+            }
             Err(error) => self.error = Some(error),
         }
     }
@@ -768,9 +801,8 @@ impl BreadState {
             else {
                 return Ok(None);
             };
-            let file = std::fs::File::open(&path).map_err(|error| {
-                format!("Не удалось открыть «{}»: {error}", path.display())
-            })?;
+            let file = std::fs::File::open(&path)
+                .map_err(|error| format!("Не удалось открыть «{}»: {error}", path.display()))?;
             Document::read(file).map(Some)
         });
         match task {
@@ -779,49 +811,66 @@ impl BreadState {
         }
     }
 
-    fn poll_tasks(&mut self) {
+    fn poll_tasks(&mut self, ctx: &egui::Context) {
         match FileTask::take_finished(&mut self.save_txt) {
-            Some(Ok(Some(path))) => self.flash(format!("Отчёт сохранён: {}", path.display())),
-            Some(Ok(None)) => self.flash("Сохранение отменено"),
-            Some(Err(error)) => self.error = Some(error),
+            Some(Ok(Some(_))) => crate::toast::success(ctx, "Отчёт готов"),
+            Some(Ok(None)) => crate::toast::info(ctx, "Сохранение отменено"),
+            Some(Err(error)) => {
+                crate::toast::error(ctx, error.clone());
+                self.error = Some(error);
+            }
             None => {}
         }
         match FileTask::take_finished(&mut self.save_html) {
-            Some(Ok(Some(path))) => self.flash(format!("HTML сохранён: {}", path.display())),
-            Some(Ok(None)) => self.flash("Сохранение отменено"),
-            Some(Err(error)) => self.error = Some(error),
+            Some(Ok(Some(_))) => crate::toast::success(ctx, "Отчёт готов"),
+            Some(Ok(None)) => crate::toast::info(ctx, "Сохранение отменено"),
+            Some(Err(error)) => {
+                crate::toast::error(ctx, error.clone());
+                self.error = Some(error);
+            }
             None => {}
         }
         match FileTask::take_finished(&mut self.save_json) {
-            Some(Ok(Some(path))) => {
-                self.flash(format!("Рецептура сохранена: {}", path.display()))
+            Some(Ok(Some(_))) => crate::toast::success(ctx, "Рецептура сохранена"),
+            Some(Ok(None)) => crate::toast::info(ctx, "Сохранение отменено"),
+            Some(Err(error)) => {
+                crate::toast::error(ctx, error.clone());
+                self.error = Some(error);
             }
-            Some(Ok(None)) => self.flash("Сохранение отменено"),
-            Some(Err(error)) => self.error = Some(error),
             None => {}
         }
         match FileTask::take_finished(&mut self.open_json) {
             Some(Ok(Some(document))) => match self.apply_document(document) {
-                Ok(()) => self.flash("Рецептура открыта"),
-                Err(error) => self.error = Some(error),
+                Ok(()) => crate::toast::success(ctx, "Рецептура открыта"),
+                Err(error) => {
+                    crate::toast::error(ctx, error.clone());
+                    self.error = Some(error);
+                }
             },
             Some(Ok(None)) => {}
-            Some(Err(error)) => self.error = Some(error),
+            Some(Err(error)) => {
+                crate::toast::error(ctx, error.clone());
+                self.error = Some(error);
+            }
             None => {}
         }
         match FileTask::take_finished(&mut self.save_model_task) {
-            Some(Ok(Some(path))) => self.flash(format!("Модель сохранена: {}", path.display())),
-            Some(Ok(None)) => self.flash("Сохранение отменено"),
-            Some(Err(error)) => self.error = Some(error),
+            Some(Ok(Some(_))) => crate::toast::success(ctx, "Модель сохранена"),
+            Some(Ok(None)) => crate::toast::info(ctx, "Сохранение отменено"),
+            Some(Err(error)) => {
+                crate::toast::error(ctx, error.clone());
+                self.error = Some(error);
+            }
             None => {}
         }
         match FileTask::take_finished(&mut self.open_model_task) {
             Some(Ok(Some(model))) => {
                 self.editor = Some(ModelEditor::from_model(&model));
-                self.flash("Модель открыта");
+                crate::toast::success(ctx, "Модель открыта");
             }
             Some(Ok(None)) => {}
             Some(Err(error)) => {
+                crate::toast::error(ctx, error.clone());
                 if let Some(editor) = &mut self.editor {
                     editor.error = Some(error);
                 } else {
@@ -835,15 +884,7 @@ impl BreadState {
     // ── отрисовка ─────────────────────────────────────────────────────────
 
     pub fn ui(&mut self, ui: &mut Ui, ctx: &egui::Context, recipes: &mut UserRecipes) {
-        self.poll_tasks();
-        if let Some(at) = self.status_at {
-            if at.elapsed() > Duration::from_secs(5) {
-                self.status = None;
-                self.status_at = None;
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(500));
-            }
-        }
+        self.poll_tasks(ctx);
 
         egui::Panel::left("bread-sidebar")
             .exact_size(240.0)
@@ -903,10 +944,43 @@ impl BreadState {
                 }
                 if changed {
                     self.dirty = true;
-                    self.recalc();
+                    self.recalc_live();
                 }
             });
+        self.delete_confirm_ui(ctx, recipes);
         self.editor_ui(ctx);
+    }
+
+    fn delete_confirm_ui(&mut self, ctx: &egui::Context, recipes: &mut UserRecipes) {
+        let Some(index) = self.pending_delete else {
+            return;
+        };
+        let Some(recipe) = recipes.bread.get(index) else {
+            self.pending_delete = None;
+            return;
+        };
+        let name = recipe.name.clone();
+        match theme::confirm_modal(
+            ctx,
+            "delete-bread-recipe",
+            "Удалить рецептуру?",
+            &format!("«{name}» будет удалена из списка сохранённых. Это действие нельзя отменить."),
+            "Удалить",
+            self.delete_opened_at,
+        ) {
+            theme::ConfirmAction::Confirmed => {
+                match recipes.remove_bread(index) {
+                    Ok(()) => crate::toast::info(ctx, "Рецептура удалена"),
+                    Err(error) => {
+                        crate::toast::error(ctx, error.clone());
+                        self.error = Some(error);
+                    }
+                }
+                self.pending_delete = None;
+            }
+            theme::ConfirmAction::Cancelled => self.pending_delete = None,
+            theme::ConfirmAction::Open => {}
+        }
     }
 
     fn editor_ui(&mut self, ctx: &egui::Context) {
@@ -950,7 +1024,7 @@ impl BreadState {
                         RichText::new(
                             "Модель задаёт параметры и формулы расчёта. Её можно передать другому человеку файлом .cibaria.",
                         )
-                        .size(11.5)
+                        .font(theme::ui(11.5, 400))
                         .color(TEXT_FAINT),
                     );
                     if let Some(error) = &editor.error {
@@ -960,7 +1034,11 @@ impl BreadState {
                             .corner_radius(RADIUS_SM)
                             .inner_margin(8)
                             .show(ui, |ui| {
-                                ui.label(RichText::new(error).size(12.0).color(DANGER));
+                                ui.label(
+                                    RichText::new(error)
+                                        .font(theme::ui(12.0, 400))
+                                        .color(DANGER),
+                                );
                             });
                     }
                     ui.add_space(8.0);
@@ -1001,7 +1079,7 @@ impl BreadState {
                     Some(Ok(model)) => {
                         self.apply_model(model);
                         self.editor = None;
-                        self.flash("Модель формул обновлена");
+                        crate::toast::success(ctx, "Модель обновлена");
                     }
                     Some(Err(problems)) => {
                         if let Some(editor) = &mut self.editor {
@@ -1052,7 +1130,25 @@ impl BreadState {
 
     fn sidebar(&mut self, ui: &mut Ui, recipes: &mut UserRecipes) {
         ui.add_space(4.0);
-        ui.label(RichText::new("BreadCalc").size(24.0).strong().color(ACCENT_TEXT));
+        ui.label(
+            RichText::new(Mode::Bread.eyebrow())
+                .font(theme::ui(10.0, 600))
+                .color(theme::mode_accent(Mode::Bread)),
+        );
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+            icons::paint(
+                ui.painter(),
+                rect.shrink(3.0),
+                Icon::Wheat,
+                theme::mode_accent(Mode::Bread),
+            );
+            ui.label(
+                RichText::new(Mode::Bread.label())
+                    .font(theme::display(24.0))
+                    .color(theme::mode_text(Mode::Bread)),
+            );
+        });
         theme::faint(ui, "расчёт выхода изделия");
         ui.add_space(16.0);
 
@@ -1098,10 +1194,7 @@ impl BreadState {
                 if theme::choice(ui, choice_width, name, description, false).clicked() {
                     load_user = Some(index);
                 }
-                if theme::remove_icon(ui)
-                    .on_hover_text("Удалить рецептуру")
-                    .clicked()
-                {
+                if theme::remove_icon(ui).clicked() {
                     remove_user = Some(index);
                 }
             });
@@ -1118,17 +1211,22 @@ impl BreadState {
             );
         }
         if let Some(index) = remove_user {
-            match recipes.remove_bread(index) {
-                Ok(()) => self.flash("Рецептура удалена"),
-                Err(error) => self.error = Some(error),
-            }
+            self.pending_delete = Some(index);
+            self.delete_opened_at = Instant::now();
         }
         ui.add_space(6.0);
-        if ui.add(theme::outline("Сохранить текущую").wide()).clicked() {
-            self.save_user_recipe(recipes);
+        if ui
+            .add(theme::outline("Сохранить текущую").icon(Icon::Save).wide())
+            .clicked()
+        {
+            let ctx = ui.ctx().clone();
+            self.save_user_recipe(recipes, &ctx);
         }
         ui.add_space(6.0);
-        if ui.add(theme::secondary("+ Новая").wide()).clicked() {
+        if ui
+            .add(theme::secondary("+ Новая").icon(Icon::Plus).wide())
+            .clicked()
+        {
             self.new_recipe();
         }
 
@@ -1139,8 +1237,7 @@ impl BreadState {
         ui.add_space(4.0);
         match &self.outcome {
             Some(outcome) => {
-                for (id, title) in
-                    [("Bres", "Выход изделия"), ("SuhYield", "Выход сухариков")]
+                for (id, title) in [("Bres", "Выход изделия"), ("SuhYield", "Выход сухариков")]
                 {
                     if let Some(value) = outcome.result.value(id) {
                         summary_row(ui, title, &format!("{} кг", fmt2(value)));
@@ -1158,18 +1255,28 @@ impl BreadState {
         let wide = ui.available_width() >= 860.0;
         let title = |ui: &mut Ui| {
             ui.vertical(|ui| {
-                ui.label(RichText::new("Расчёт выхода изделия").size(22.0).strong());
-                theme::faint(
-                    ui,
-                    "BreadCalc · выход изделия, потери и пошаговый отчёт",
-                );
+                ui.label(RichText::new("Расчёт выхода изделия").font(theme::display(26.0)));
+                theme::faint(ui, "BreadCalc · выход изделия, потери и пошаговый отчёт");
             });
         };
+        let saving = self.save_txt.is_some();
         if wide {
             ui.horizontal(|ui| {
                 title(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(theme::outline("Сохранить .txt")).clicked() {
+                    if ui
+                        .add(
+                            theme::outline(if saving {
+                                "Сохранение…"
+                            } else {
+                                "Сохранить .txt"
+                            })
+                            .icon(Icon::Report)
+                            .busy(saving)
+                            .enabled(!saving),
+                        )
+                        .clicked()
+                    {
                         self.save_txt(ctx);
                     }
                     if ui.add(theme::action("Копировать")).clicked() {
@@ -1196,7 +1303,19 @@ impl BreadState {
                 if ui.add(theme::action("Копировать")).clicked() {
                     self.copy_report(ctx);
                 }
-                if ui.add(theme::outline("Сохранить .txt")).clicked() {
+                if ui
+                    .add(
+                        theme::outline(if saving {
+                            "Сохранение…"
+                        } else {
+                            "Сохранить .txt"
+                        })
+                        .icon(Icon::Report)
+                        .busy(saving)
+                        .enabled(!saving),
+                    )
+                    .clicked()
+                {
                     self.save_txt(ctx);
                 }
             });
@@ -1211,25 +1330,38 @@ impl BreadState {
         let fixed = COL_INDEX + COL_MASS + COL_MOISTURE + COL_REMOVE + ROW_GAP * 4.0;
         let name_width = (content_width - 40.0 - fixed).max(140.0);
 
-        theme::card_frame().show(ui, |ui| {
+        theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 theme::section_title(ui, "Рецептура");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(theme::action("Для печати…")).clicked() {
+                    if ui
+                        .add(theme::action("Для печати…").icon(Icon::Report))
+                        .clicked()
+                    {
                         self.save_html(ctx);
                     }
-                    if ui.add(theme::action("Сохранить JSON")).clicked() {
+                    if ui
+                        .add(theme::action("Сохранить JSON").icon(Icon::Save))
+                        .clicked()
+                    {
                         self.save_json(ctx);
                     }
-                    if ui.add(theme::action("Открыть…")).clicked() {
+                    if ui
+                        .add(theme::action("Открыть…").icon(Icon::Folder))
+                        .clicked()
+                    {
                         self.open_json(ctx);
                     }
                 });
             });
             ui.add_space(8.0);
 
-            ui.label(RichText::new("Изделие").size(11.5).color(TEXT_FAINT));
+            ui.label(
+                RichText::new("Изделие")
+                    .font(theme::ui(11.5, 400))
+                    .color(TEXT_FAINT),
+            );
             if ui
                 .add(
                     TextEdit::singleline(&mut self.name)
@@ -1270,7 +1402,7 @@ impl BreadState {
                         index_rect.left_center(),
                         Align2::LEFT_CENTER,
                         (index + 1).to_string(),
-                        FontId::proportional(11.5),
+                        theme::mono(11.5, 400),
                         TEXT_FAINT.resolve(),
                     );
                     let row = &mut self.rows[index];
@@ -1287,9 +1419,12 @@ impl BreadState {
                     }
                     let response = ui.add_sized(
                         [COL_REMOVE, 32.0],
-                        egui::Button::new(RichText::new("×").color(TEXT_FAINT)).frame(false),
+                        crate::icons::IconButton::new(Icon::Trash, "Удалить строку")
+                            .danger()
+                            .bare()
+                            .size(14.0),
                     );
-                    if response.on_hover_text("Удалить строку").clicked() {
+                    if response.clicked() {
                         remove = Some(index);
                     }
                 });
@@ -1303,7 +1438,7 @@ impl BreadState {
             ui.add_space(4.0);
             let add = egui::Button::new(
                 RichText::new("+ Добавить сырьё")
-                    .size(13.0)
+                    .font(theme::ui(13.0, 600))
                     .color(ACCENT_TEXT),
             )
             .fill(CARD.resolve())
@@ -1330,9 +1465,8 @@ impl BreadState {
                 })
                 .collect();
             let (mc, sum_mw) = aggregates(&quick);
-            theme::faint(
-                ui,
-                format!(
+            ui.label(
+                RichText::new(format!(
                     "Σ масса m_c = {} кг · Σ(масса·влажность) = {} · позиций: {} · W_ср: {} %",
                     format_number(mc),
                     format_number(sum_mw),
@@ -1342,7 +1476,9 @@ impl BreadState {
                     } else {
                         "0,00".to_string()
                     }
-                ),
+                ))
+                .font(theme::mono(11.0, 400))
+                .color(TEXT_FAINT),
             );
         });
         changed
@@ -1364,7 +1500,7 @@ impl BreadState {
             })
             .collect();
 
-        theme::card_frame().show(ui, |ui| {
+        theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 theme::section_title(ui, "Параметры расчёта");
@@ -1382,7 +1518,7 @@ impl BreadState {
                     for (index, (group, enabled)) in self.groups.iter().enumerate() {
                         let chip = egui::Button::selectable(
                             *enabled,
-                            RichText::new(format!("Считать: {group}")).size(12.5),
+                            RichText::new(format!("Считать: {group}")).font(theme::ui(12.5, 500)),
                         )
                         .fill(if *enabled {
                             theme::ACCENT.linear_multiply(0.22)
@@ -1413,9 +1549,17 @@ impl BreadState {
                     let ui = &mut columns[column_index.min(columns_count - 1)];
                     for &index in indices {
                         let (title, hint, note) = &labels[index];
-                        ui.label(RichText::new(title).size(12.0).color(TEXT_DIM));
-                        let hint_label = Label::new(RichText::new(hint).size(10.5).color(TEXT_FAINT))
-                            .truncate();
+                        ui.label(
+                            RichText::new(title)
+                                .font(theme::ui(12.0, 500))
+                                .color(TEXT_DIM),
+                        );
+                        let hint_label = Label::new(
+                            RichText::new(hint)
+                                .font(theme::ui(10.5, 400))
+                                .color(TEXT_FAINT),
+                        )
+                        .truncate();
                         let hint_response = ui.add(hint_label);
                         if !note.is_empty() {
                             hint_response.on_hover_text(note.clone());
@@ -1449,18 +1593,22 @@ impl BreadState {
                     .corner_radius(RADIUS_SM)
                     .inner_margin(10)
                     .show(ui, |ui| {
-                        ui.label(RichText::new(error).size(13.0).color(DANGER));
+                        ui.label(
+                            RichText::new(error)
+                                .font(theme::ui(13.0, 400))
+                                .color(DANGER),
+                        );
                     });
                 ui.add_space(10.0);
             }
 
             let Some(outcome) = &self.outcome else {
-                theme::card_frame().show(ui, |ui| {
+                theme::card(ui, |ui| {
                     ui.set_min_height(120.0);
                     ui.centered_and_justified(|ui| {
                         ui.label(
                             RichText::new("Заполните рецептуру, и шаги расчёта появятся здесь")
-                                .size(15.0)
+                                .font(theme::ui(15.0, 400))
                                 .color(TEXT_DIM),
                         );
                     });
@@ -1476,10 +1624,20 @@ impl BreadState {
                 .collect();
             for step in &finals {
                 let detail = step.formula.id.clone();
+                let animated = ui.ctx().animate_value_with_time(
+                    ui.scope_id().with(("bread-final", &step.formula.id)),
+                    step.value as f32,
+                    motion::duration(motion::RECALC),
+                ) as f64;
+                let shown = if (animated - step.value).abs() < 0.005 {
+                    step.value
+                } else {
+                    animated
+                };
                 theme::metric(
                     ui,
                     &step.formula.title,
-                    &fmt2(step.value),
+                    &fmt2(shown),
                     &step.formula.unit,
                     &detail,
                 );
@@ -1496,7 +1654,7 @@ impl BreadState {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new("Сумма технологических потерь")
-                                    .size(12.5)
+                                    .font(theme::ui(12.5, 400))
                                     .color(TEXT_DIM),
                             );
                             ui.with_layout(
@@ -1504,7 +1662,7 @@ impl BreadState {
                                 |ui| {
                                     ui.label(
                                         RichText::new(format!("{} кг", fmt2(losses)))
-                                            .monospace()
+                                            .font(theme::mono(12.5, 500))
                                             .color(TEXT),
                                     );
                                 },
@@ -1514,12 +1672,13 @@ impl BreadState {
                 ui.add_space(10.0);
             }
 
-            theme::card_frame().show(ui, |ui| {
+            theme::card(ui, |ui| {
                 ui.set_width(ui.available_width());
                 theme::section_title(ui, "Пошаговый расчёт");
                 ui.add_space(6.0);
                 for step in &outcome.result.steps {
                     let head = step.formula.title.clone();
+                    let animated_value = step.value;
                     ui.horizontal_top(|ui| {
                         let value_width = 110.0;
                         let title_width = (ui.available_width() - value_width - 10.0).max(120.0);
@@ -1528,12 +1687,16 @@ impl BreadState {
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
                                 ui.set_width(title_width);
-                                ui.label(RichText::new(head).size(13.0).color(TEXT));
+                                ui.label(
+                                    RichText::new(head).font(theme::ui(13.0, 500)).color(TEXT),
+                                );
                                 let formula = Label::new(
-                                    RichText::new(format!("{} = {}", step.formula.id, step.expanded))
-                                        .size(10.5)
-                                        .monospace()
-                                        .color(TEXT_FAINT),
+                                    RichText::new(format!(
+                                        "{} = {}",
+                                        step.formula.id, step.expanded
+                                    ))
+                                    .font(theme::mono(10.5, 400))
+                                    .color(TEXT_FAINT),
                                 )
                                 .truncate();
                                 ui.add(formula).on_hover_text(format!(
@@ -1550,15 +1713,17 @@ impl BreadState {
                                         ui.label(
                                             RichText::new(format!(
                                                 "{} {}",
-                                                format_number(step.value).replace('.', ","),
+                                                format_number(animated_value).replace('.', ","),
                                                 step.formula.unit
                                             ))
-                                            .monospace()
-                                            .color(if step.formula.is_final {
-                                                ACCENT_TEXT
-                                            } else {
-                                                TEXT
-                                            }),
+                                            .font(theme::mono(12.5, 500))
+                                            .color(
+                                                if step.formula.is_final {
+                                                    ACCENT_TEXT
+                                                } else {
+                                                    TEXT
+                                                },
+                                            ),
                                         );
                                     },
                                 );
@@ -1577,14 +1742,14 @@ impl BreadState {
 // ── элементы ───────────────────────────────────────────────────────────────
 
 fn editor_caption(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(10.5).color(TEXT_FAINT));
+    ui.label(
+        RichText::new(text)
+            .font(theme::ui(10.5, 400))
+            .color(TEXT_FAINT),
+    );
 }
 
-fn formula_editor(
-    ui: &mut Ui,
-    formulas: &mut [FormulaDraft],
-    action: &mut Option<EditorAction>,
-) {
+fn formula_editor(ui: &mut Ui, formulas: &mut [FormulaDraft], action: &mut Option<EditorAction>) {
     theme::faint(
         ui,
         "ID это короткое имя переменной в выражениях. Порядок строк не важен: программа сама определит зависимости.",
@@ -1623,8 +1788,12 @@ fn formula_editor(
                         ui.checkbox(&mut formula.is_final, "");
                     });
                     if ui
-                        .add(egui::Button::new(RichText::new("×").color(TEXT_FAINT)).frame(false))
-                        .on_hover_text("Удалить формулу")
+                        .add(
+                            crate::icons::IconButton::new(Icon::Trash, "Удалить формулу")
+                                .danger()
+                                .bare()
+                                .size(14.0),
+                        )
                         .clicked()
                     {
                         *action = Some(EditorAction::RemoveFormula(index));
@@ -1685,8 +1854,12 @@ fn param_editor(ui: &mut Ui, params: &mut [ParamDraft], action: &mut Option<Edit
                         );
                     });
                     if ui
-                        .add(egui::Button::new(RichText::new("×").color(TEXT_FAINT)).frame(false))
-                        .on_hover_text("Удалить параметр")
+                        .add(
+                            crate::icons::IconButton::new(Icon::Trash, "Удалить параметр")
+                                .danger()
+                                .bare()
+                                .size(14.0),
+                        )
                         .clicked()
                     {
                         *action = Some(EditorAction::RemoveParam(index));
@@ -1714,7 +1887,11 @@ fn cell_text(ui: &mut Ui, width: f32, align: Align2, text: &str, header: bool) -
         ui.painter(),
         rect,
         text,
-        FontId::proportional(if header { 11.0 } else { 13.0 }),
+        if header {
+            theme::ui(11.0, 600)
+        } else {
+            theme::ui(13.0, 400)
+        },
         color,
         align,
     );
@@ -1749,9 +1926,17 @@ fn text_field(
 
 fn summary_row(ui: &mut Ui, title: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).size(12.0).color(TEXT_FAINT));
+        ui.label(
+            RichText::new(title)
+                .font(theme::ui(12.0, 400))
+                .color(TEXT_FAINT),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(value).size(12.5).monospace().color(TEXT));
+            ui.label(
+                RichText::new(value)
+                    .font(theme::mono(12.5, 500))
+                    .color(TEXT),
+            );
         });
     });
     ui.add_space(2.0);
@@ -1799,7 +1984,11 @@ mod tests {
         state.rows.clear();
         state.recalc();
         assert!(state.outcome.is_none());
-        assert!(state.error.as_deref().unwrap_or("").contains("Рецептура пуста"));
+        assert!(state
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("Рецептура пуста"));
     }
 
     #[test]
@@ -1817,7 +2006,9 @@ mod tests {
         let mut source = state_with_preset(1);
         let document = source.build_document().expect("документ строится");
         let mut target = state_with_preset(3);
-        target.apply_document(document).expect("документ применяется");
+        target
+            .apply_document(document)
+            .expect("документ применяется");
         assert_eq!(target.rows.len(), 10);
         assert!(target.outcome.is_some());
     }

@@ -4,20 +4,20 @@
 //! явной сетке координат: подписи, числа и шкалы не зависят от переносов.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use amino_core::{calculate, format_report, presets, CalcResult, Input, Preset, ALL_AC};
-use eframe::egui::{
-    self, vec2, Align2, FontId, Label, RichText, Sense, TextEdit, Ui,
-};
+use amino_core::{calculate, format_report, presets, AminoAcid, CalcResult, Input, Preset, ALL_AC};
 use eframe::egui::scroll_area::ScrollBarVisibility;
+use eframe::egui::{self, vec2, Align2, Color32, Label, RichText, Sense, TextEdit, Ui};
 
 use workspace_core::AminoDocument;
 
 use crate::files::{FileTask, Format};
+use crate::icons::{self, Icon};
+use crate::motion;
 use crate::recipes::{AminoRecipe, UserRecipes};
 use crate::theme::{
-    self, ACCENT, ACCENT_TEXT, DANGER, RADIUS, RADIUS_SM, TEXT, TEXT_DIM, WARNING,
+    self, Mode, ACCENT, DANGER, RADIUS, RADIUS_SM, TEXT, TEXT_DIM, TEXT_FAINT, WARNING,
 };
 
 const COL_GAP: f32 = 12.0;
@@ -43,10 +43,12 @@ pub struct AminoState {
     active_preset: Option<usize>,
     presets: Vec<Preset>,
     history: Vec<CalcResult>,
-    status: Option<String>,
-    status_at: Option<Instant>,
     save_task: Option<FileTask<PathBuf>>,
     dirty: bool,
+    glow_at: Option<Instant>,
+    last_limiting: Option<AminoAcid>,
+    pending_delete: Option<usize>,
+    delete_opened_at: Instant,
 }
 
 impl AminoState {
@@ -61,10 +63,12 @@ impl AminoState {
             active_preset: None,
             presets: presets(),
             history: Vec::new(),
-            status: None,
-            status_at: None,
             save_task: None,
             dirty: true,
+            glow_at: None,
+            last_limiting: None,
+            pending_delete: None,
+            delete_opened_at: Instant::now(),
         };
         this.load_preset(0);
         this
@@ -88,16 +92,20 @@ impl AminoState {
 
     fn load_result(&mut self, result: &CalcResult) {
         let input = result.input.clone();
-        self.load_input(input);
+        self.load_input(input, false);
     }
 
-    fn load_input(&mut self, input: Input) {
+    fn load_input(&mut self, input: Input, record_history: bool) {
         self.active_preset = None;
         self.fill(&input);
-        self.recalc();
+        if record_history {
+            self.recalc();
+        } else {
+            self.recalc_live();
+        }
     }
 
-    fn save_user_recipe(&mut self, recipes: &mut UserRecipes) {
+    fn save_user_recipe(&mut self, recipes: &mut UserRecipes, ctx: &egui::Context) {
         let Some(input) = self.build_input() else {
             self.banner = Some("Проверьте поля перед сохранением".into());
             return;
@@ -106,13 +114,9 @@ impl AminoState {
             self.banner = Some("Укажите название сырья".into());
             return;
         }
-        let recipe = AminoRecipe::from_input(
-            input.name.clone(),
-            "моя рецептура".into(),
-            &input,
-        );
+        let recipe = AminoRecipe::from_input(input.name.clone(), "моя рецептура".into(), &input);
         match recipes.add_amino(recipe) {
-            Ok(()) => self.flash("Рецептура сохранена"),
+            Ok(()) => crate::toast::success(ctx, "Рецептура сохранена"),
             Err(error) => self.banner = Some(error),
         }
     }
@@ -127,8 +131,9 @@ impl AminoState {
         self.errors = FieldErrors::default();
         self.result = None;
         self.banner = None;
-        self.status = None;
         self.dirty = true;
+        self.glow_at = None;
+        self.last_limiting = None;
     }
 
     pub fn title(&self) -> String {
@@ -151,7 +156,7 @@ impl AminoState {
         self.name = title.into();
         self.active_preset = None;
         self.dirty = true;
-        self.recalc();
+        self.recalc_live();
     }
 
     /// Собирает документ для сохранения в рабочую папку.
@@ -167,7 +172,7 @@ impl AminoState {
 
     pub fn apply_document(&mut self, document: &AminoDocument) -> Result<(), String> {
         document.validate()?;
-        self.load_input(document.to_input());
+        self.load_input(document.to_input(), false);
         self.mark_clean();
         Ok(())
     }
@@ -219,7 +224,17 @@ impl AminoState {
         })
     }
 
+    /// Живой пересчёт: обновляет результат, но не пишет историю.
+    pub fn recalc_live(&mut self) {
+        self.calculate(false);
+    }
+
+    /// Явный расчёт: кнопка, Enter или загрузка примера. Пишет историю.
     pub fn recalc(&mut self) {
+        self.calculate(true);
+    }
+
+    fn calculate(&mut self, record_history: bool) {
         let Some(input) = self.build_input() else {
             self.result = None;
             self.banner = Some("Проверьте подсвеченные поля".into());
@@ -227,12 +242,17 @@ impl AminoState {
         };
         match calculate(&input) {
             Ok(result) => {
-                let fresh =
-                    self.history.first().map(|h| h.input.clone()) != Some(input.clone());
+                let limiting = result.limiting;
+                let limiting_changed = self.last_limiting != Some(limiting);
+                let fresh = self.history.first().map(|h| h.input.clone()) != Some(input.clone());
                 self.result = Some(result.clone());
-                if fresh {
+                if record_history && fresh {
                     self.history.insert(0, result);
                     self.history.truncate(12);
+                }
+                if limiting_changed {
+                    self.last_limiting = Some(limiting);
+                    self.glow_at = Some(Instant::now());
                 }
             }
             Err(error) => {
@@ -242,22 +262,13 @@ impl AminoState {
         }
     }
 
-    pub fn status(&self) -> Option<&str> {
-        self.status.as_deref()
-    }
-
-    fn flash(&mut self, text: impl Into<String>) {
-        self.status = Some(text.into());
-        self.status_at = Some(Instant::now());
-    }
-
     fn copy_report(&mut self, ctx: &egui::Context) {
         let Some(result) = &self.result else {
             self.banner = Some("Сначала появится результат расчёта".into());
             return;
         };
         ctx.copy_text(format_report(result));
-        self.flash("Отчёт скопирован в буфер обмена");
+        crate::toast::success(ctx, "Скопировано");
     }
 
     pub fn save_report(&mut self, ctx: &egui::Context) {
@@ -271,29 +282,24 @@ impl AminoState {
         let report = format_report(&result);
         match FileTask::spawn(ctx, move || Format::Text.save("raschet", report)) {
             Ok(task) => self.save_task = Some(task),
-            Err(error) => self.banner = Some(error),
+            Err(error) => crate::toast::error(ctx, error),
         }
     }
 
-    fn poll_task(&mut self) {
+    fn poll_task(&mut self, ctx: &egui::Context) {
         match FileTask::take_finished(&mut self.save_task) {
-            Some(Ok(Some(path))) => self.flash(format!("Отчёт сохранён: {}", path.display())),
-            Some(Ok(None)) => self.flash("Сохранение отменено"),
-            Some(Err(error)) => self.banner = Some(error),
+            Some(Ok(Some(_))) => crate::toast::success(ctx, "Отчёт готов"),
+            Some(Ok(None)) => crate::toast::info(ctx, "Сохранение отменено"),
+            Some(Err(error)) => {
+                crate::toast::error(ctx, error.clone());
+                self.banner = Some(error);
+            }
             None => {}
         }
     }
 
     pub fn ui(&mut self, ui: &mut Ui, ctx: &egui::Context, recipes: &mut UserRecipes) {
-        self.poll_task();
-        if let Some(at) = self.status_at {
-            if at.elapsed() > Duration::from_secs(5) {
-                self.status = None;
-                self.status_at = None;
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(500));
-            }
-        }
+        self.poll_task(ctx);
 
         egui::Panel::left("amino-sidebar")
             .exact_size(240.0)
@@ -309,7 +315,7 @@ impl AminoState {
 
         egui::Frame::NONE
             .fill(theme::CANVAS.resolve())
-            .inner_margin(20)
+            .inner_margin(18)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("amino-main-scroll")
@@ -333,18 +339,64 @@ impl AminoState {
                         }
                     });
             });
+
+        self.delete_confirm_ui(ctx, recipes);
+    }
+
+    fn delete_confirm_ui(&mut self, ctx: &egui::Context, recipes: &mut UserRecipes) {
+        let Some(index) = self.pending_delete else {
+            return;
+        };
+        let Some(recipe) = recipes.amino.get(index) else {
+            self.pending_delete = None;
+            return;
+        };
+        let name = recipe.name.clone();
+        match theme::confirm_modal(
+            ctx,
+            "delete-amino-recipe",
+            "Удалить рецептуру?",
+            &format!("«{name}» будет удалена из списка сохранённых. Это действие нельзя отменить."),
+            "Удалить",
+            self.delete_opened_at,
+        ) {
+            theme::ConfirmAction::Confirmed => {
+                match recipes.remove_amino(index) {
+                    Ok(()) => crate::toast::info(ctx, "Рецептура удалена"),
+                    Err(error) => {
+                        crate::toast::error(ctx, error.clone());
+                        self.banner = Some(error);
+                    }
+                }
+                self.pending_delete = None;
+            }
+            theme::ConfirmAction::Cancelled => self.pending_delete = None,
+            theme::ConfirmAction::Open => {}
+        }
     }
 
     fn sidebar(&mut self, ui: &mut Ui, recipes: &mut UserRecipes) {
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("КРАС").size(26.0).strong().color(ACCENT_TEXT));
-            ui.label(RichText::new("· БЦ").size(26.0).strong().color(TEXT));
-        });
-        theme::faint(
-            ui,
-            "Аминокислотный скор и биологическая ценность белка",
+        ui.label(
+            RichText::new(Mode::Amino.eyebrow())
+                .font(theme::ui(10.0, 600))
+                .color(theme::mode_accent(Mode::Amino)),
         );
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+            icons::paint(
+                ui.painter(),
+                rect.shrink(3.0),
+                Icon::Molecule,
+                theme::mode_accent(Mode::Amino),
+            );
+            ui.label(
+                RichText::new(Mode::Amino.label())
+                    .font(theme::display(24.0))
+                    .color(theme::mode_text(Mode::Amino)),
+            );
+        });
+        theme::faint(ui, "Аминокислотный скор и биологическая ценность белка");
         ui.add_space(16.0);
 
         theme::section_title(ui, "Примеры состава");
@@ -368,7 +420,7 @@ impl AminoState {
 
         ui.add_space(12.0);
         ui.separator();
-        ui.add_space(8.0);
+        ui.add_space(6.0);
         theme::section_title(ui, "Мои рецептуры");
         ui.add_space(4.0);
         if recipes.amino.is_empty() {
@@ -388,10 +440,7 @@ impl AminoState {
                 if theme::choice(ui, choice_width, name, note, false).clicked() {
                     load_user = Some(index);
                 }
-                if theme::remove_icon(ui)
-                    .on_hover_text("Удалить рецептуру")
-                    .clicked()
-                {
+                if theme::remove_icon(ui).clicked() {
                     remove_user = Some(index);
                 }
             });
@@ -399,17 +448,19 @@ impl AminoState {
         }
         if let Some(index) = load_user {
             let input = recipes.amino[index].to_input();
-            self.load_input(input);
+            self.load_input(input, true);
         }
         if let Some(index) = remove_user {
-            match recipes.remove_amino(index) {
-                Ok(()) => self.flash("Рецептура удалена"),
-                Err(error) => self.banner = Some(error),
-            }
+            self.pending_delete = Some(index);
+            self.delete_opened_at = Instant::now();
         }
         ui.add_space(6.0);
-        if ui.add(theme::outline("Сохранить текущую").wide()).clicked() {
-            self.save_user_recipe(recipes);
+        if ui
+            .add(theme::outline("Сохранить текущую").icon(Icon::Save).wide())
+            .clicked()
+        {
+            let ctx = ui.ctx().clone();
+            self.save_user_recipe(recipes, &ctx);
         }
         ui.add_space(6.0);
         if ui.add(theme::secondary("+ Новая").wide()).clicked() {
@@ -418,7 +469,7 @@ impl AminoState {
 
         ui.add_space(14.0);
         ui.separator();
-        ui.add_space(8.0);
+        ui.add_space(6.0);
         theme::section_title(ui, "История расчётов");
         ui.add_space(4.0);
         if self.history.is_empty() {
@@ -466,18 +517,31 @@ impl AminoState {
         let wide = ui.available_width() >= 860.0;
         let title = |ui: &mut Ui| {
             ui.vertical(|ui| {
-                ui.label(RichText::new("Расчёт КРАС и БЦ").size(22.0).strong());
+                ui.label(RichText::new("Расчёт КРАС и БЦ").font(theme::display(26.0)));
                 theme::faint(
                     ui,
                     "Эталонный аминокислотный профиль · 8 незаменимых аминокислот",
                 );
             });
         };
+        let saving = self.save_task.is_some();
         if wide {
             ui.horizontal(|ui| {
                 title(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(theme::outline("Сохранить .txt")).clicked() {
+                    if ui
+                        .add(
+                            theme::outline(if saving {
+                                "Сохранение…"
+                            } else {
+                                "Сохранить .txt"
+                            })
+                            .icon(Icon::Report)
+                            .busy(saving)
+                            .enabled(!saving),
+                        )
+                        .clicked()
+                    {
                         let ctx = ui.ctx().clone();
                         self.save_report(&ctx);
                     }
@@ -507,7 +571,19 @@ impl AminoState {
                     let ctx = ui.ctx().clone();
                     self.copy_report(&ctx);
                 }
-                if ui.add(theme::outline("Сохранить .txt")).clicked() {
+                if ui
+                    .add(
+                        theme::outline(if saving {
+                            "Сохранение…"
+                        } else {
+                            "Сохранить .txt"
+                        })
+                        .icon(Icon::Report)
+                        .busy(saving)
+                        .enabled(!saving),
+                    )
+                    .clicked()
+                {
                     let ctx = ui.ctx().clone();
                     self.save_report(&ctx);
                 }
@@ -518,10 +594,10 @@ impl AminoState {
 
     fn form_card(&mut self, ui: &mut Ui) {
         let mut changed = false;
-        theme::card_frame().show(ui, |ui| {
+        theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             theme::section_title(ui, "Исходные данные");
-            ui.add_space(8.0);
+            ui.add_space(6.0);
 
             field_caption(ui, "Сырьё", None);
             if ui
@@ -535,7 +611,7 @@ impl AminoState {
                 changed = true;
             }
 
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             field_caption(ui, "Белок m_b, г/100 г", self.errors.mb);
             if ui
                 .add(
@@ -549,7 +625,7 @@ impl AminoState {
                 changed = true;
             }
 
-            ui.add_space(10.0);
+            ui.add_space(6.0);
             for row in 0..4 {
                 ui.horizontal_top(|ui| {
                     for column in 0..2 {
@@ -570,7 +646,7 @@ impl AminoState {
                             }
                         });
                         if column == 0 {
-                            ui.add_space(8.0);
+                            ui.add_space(6.0);
                         }
                     }
                 });
@@ -578,20 +654,24 @@ impl AminoState {
             }
 
             if let Some(banner) = &self.banner {
-                ui.add_space(8.0);
+                ui.add_space(6.0);
                 egui::Frame::NONE
                     .fill(theme::DANGER_BG.resolve())
                     .corner_radius(RADIUS_SM)
                     .inner_margin(10)
                     .show(ui, |ui| {
-                        ui.label(RichText::new(banner).size(13.0).color(DANGER));
+                        ui.label(
+                            RichText::new(banner)
+                                .font(theme::ui(13.0, 400))
+                                .color(DANGER),
+                        );
                     });
             }
         });
         if changed {
             self.active_preset = None;
             self.dirty = true;
-            self.recalc();
+            self.recalc_live();
         }
     }
 
@@ -601,12 +681,12 @@ impl AminoState {
 
     fn results_body(&mut self, ui: &mut Ui) {
         let Some(result) = self.result.clone() else {
-            theme::card_frame().show(ui, |ui| {
+            theme::card(ui, |ui| {
                 ui.set_min_height(140.0);
                 ui.centered_and_justified(|ui| {
                     ui.label(
                         RichText::new("Заполните исходные данные, и результат появится здесь")
-                            .size(15.0)
+                            .font(theme::ui(15.0, 400))
                             .color(TEXT_DIM),
                     );
                 });
@@ -614,17 +694,37 @@ impl AminoState {
             return;
         };
 
+        let animation = motion::duration(motion::RECALC);
+        let kras_anim = ui.ctx().animate_value_with_time(
+            ui.scope_id().with("kras-anim"),
+            result.kras as f32,
+            animation,
+        );
+        let kras_value = if (kras_anim as f64 - result.kras).abs() < 0.05 {
+            theme::fmt1(result.kras)
+        } else {
+            theme::fmt1(kras_anim as f64)
+        };
         let bc_out = result.bc_out_of_range();
         let bc_value = if bc_out {
             "нет".to_string()
         } else {
-            theme::fmt1(result.bc)
+            let bc_anim = ui.ctx().animate_value_with_time(
+                ui.scope_id().with("bc-anim"),
+                result.bc as f32,
+                animation,
+            );
+            if (bc_anim as f64 - result.bc).abs() < 0.05 {
+                theme::fmt1(result.bc)
+            } else {
+                theme::fmt1(bc_anim as f64)
+            }
         };
         ui.columns(2, |columns| {
             theme::metric(
                 &mut columns[0],
                 "КРАС",
-                &theme::fmt1(result.kras),
+                &kras_value,
                 "%",
                 "средний избыток скоров",
             );
@@ -640,13 +740,9 @@ impl AminoState {
                 },
             );
         });
-        ui.add_space(10.0);
+        ui.add_space(4.0);
         if bc_out {
-            if let Some(outlier) = result
-                .entries
-                .iter()
-                .max_by(|a, b| a.ac.total_cmp(&b.ac))
-            {
+            if let Some(outlier) = result.entries.iter().max_by(|a, b| a.ac.total_cmp(&b.ac)) {
                 egui::Frame::NONE
                     .fill(theme::DANGER_BG.resolve())
                     .corner_radius(RADIUS)
@@ -655,8 +751,7 @@ impl AminoState {
                         ui.set_width(ui.available_width());
                         ui.label(
                             RichText::new("БЦ отрицательна. Проверьте исходные данные")
-                                .size(13.0)
-                                .strong()
+                                .font(theme::ui(13.0, 600))
                                 .color(DANGER),
                         );
                         ui.label(
@@ -667,12 +762,12 @@ impl AminoState {
                                 outlier.acid.name_ru(),
                                 theme::fmt1(outlier.ac),
                             ))
-                            .size(12.0)
+                            .font(theme::ui(12.0, 400))
                             .color(TEXT_DIM),
                         );
                     });
             }
-            ui.add_space(10.0);
+            ui.add_space(6.0);
         }
 
         egui::Frame::NONE
@@ -687,27 +782,38 @@ impl AminoState {
                         result.limiting.name_ru(),
                         theme::fmt1(result.ac_min)
                     ))
-                    .size(13.0)
-                    .strong()
+                    .font(theme::ui(13.0, 600))
                     .color(WARNING),
                 );
-                ui.label(RichText::new(result.verdict()).size(12.0).color(TEXT_DIM));
+                ui.label(
+                    RichText::new(result.verdict())
+                        .font(theme::ui(12.0, 400))
+                        .color(TEXT_DIM),
+                );
             });
-        ui.add_space(10.0);
+        ui.add_space(4.0);
 
-        theme::card_frame().show(ui, |ui| {
+        let glow = if motion::enabled() {
+            self.glow_at
+                .map(|started| {
+                    (1.0 - started.elapsed().as_secs_f32() / motion::LIMIT_GLOW).clamp(0.0, 1.0)
+                })
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        if glow > 0.0 {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
+        }
+        theme::card_compact(ui, |ui| {
             ui.set_width(ui.available_width());
             theme::section_title(ui, "Пошаговая таблица скоров");
-            ui.add_space(8.0);
+            ui.add_space(4.0);
             egui::ScrollArea::horizontal()
                 .id_salt("amino-table-scroll")
                 .auto_shrink([false, true])
-                .show(ui, |ui| scores_table(ui, &result));
-            ui.add_space(6.0);
-            theme::faint(
-                ui,
-                "* лимитирующая аминокислота: минимальный скор, подсвечена янтарным",
-            );
+                .show(ui, |ui| scores_table(ui, &result, glow));
         });
     }
 }
@@ -718,21 +824,29 @@ fn field_caption(ui: &mut Ui, label: &str, error: Option<&'static str>) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.add(
-            Label::new(RichText::new(label).size(11.5).color(theme::TEXT_FAINT))
-                .wrap_mode(egui::TextWrapMode::Truncate),
+            Label::new(
+                RichText::new(label)
+                    .font(theme::ui(11.5, 400))
+                    .color(TEXT_FAINT),
+            )
+            .wrap_mode(egui::TextWrapMode::Truncate),
         );
         if let Some(error) = error {
-            ui.label(RichText::new(error).size(11.5).color(DANGER));
+            ui.label(
+                RichText::new(error)
+                    .font(theme::ui(11.5, 400))
+                    .color(DANGER),
+            );
         }
     });
 }
 
-fn scores_table(ui: &mut Ui, result: &CalcResult) {
+fn scores_table(ui: &mut Ui, result: &CalcResult, glow: f32) {
     let fixed = COL_NAME + COL_ANI + COL_AKI + COL_AC + COL_GAP * 4.0;
     let scale = (ui.available_width() - fixed).max(COL_SCALE_MIN);
     let width = fixed + scale;
     let header_height = 24.0;
-    let row_height = 28.0;
+    let row_height = 24.0;
 
     let columns = |x: f32| {
         let name = x;
@@ -745,7 +859,6 @@ fn scores_table(ui: &mut Ui, result: &CalcResult) {
 
     let (header_rect, _) = ui.allocate_exact_size(vec2(width, header_height), Sense::hover());
     let (name_x, ani_x, aki_x, ac_x, scale_x) = columns(header_rect.left() + 6.0);
-    let header_font = FontId::proportional(11.0);
     for (x, text, align, column_width) in [
         (name_x, "Аминокислота", Align2::LEFT_CENTER, COL_NAME),
         (ani_x, "A_ni, мг/100 г", Align2::RIGHT_CENTER, COL_ANI),
@@ -761,8 +874,8 @@ fn scores_table(ui: &mut Ui, result: &CalcResult) {
             ui.painter(),
             rect,
             text,
-            header_font.clone(),
-            theme::TEXT_FAINT,
+            theme::ui(11.0, 600),
+            TEXT_FAINT,
             align,
         );
     }
@@ -770,10 +883,33 @@ fn scores_table(ui: &mut Ui, result: &CalcResult) {
     ui.separator();
     ui.add_space(2.0);
 
-    for entry in &result.entries {
+    for (index, entry) in result.entries.iter().enumerate() {
+        let animated_ac = ui.ctx().animate_value_with_time(
+            ui.scope_id().with(("ac-anim", index)),
+            entry.ac as f32,
+            motion::duration(motion::RECALC),
+        ) as f64;
+        let shown_ac = if (animated_ac - entry.ac).abs() < 0.05 {
+            entry.ac
+        } else {
+            animated_ac
+        };
         let (rect, response) = ui.allocate_exact_size(vec2(width, row_height), Sense::hover());
         if entry.limiting {
             ui.painter().rect_filled(rect, RADIUS_SM, theme::WARNING_BG);
+            if glow > 0.0 {
+                let warning = WARNING.resolve();
+                ui.painter().rect_filled(
+                    rect,
+                    RADIUS_SM,
+                    Color32::from_rgba_unmultiplied(
+                        warning.r(),
+                        warning.g(),
+                        warning.b(),
+                        (42.0 * glow) as u8,
+                    ),
+                );
+            }
         }
         let (name_x, ani_x, aki_x, ac_x, scale_x) = columns(rect.left() + 6.0);
         let color = if entry.limiting { WARNING } else { TEXT };
@@ -790,14 +926,14 @@ fn scores_table(ui: &mut Ui, result: &CalcResult) {
             ui.painter(),
             name_rect,
             &name,
-            FontId::proportional(13.0),
+            theme::ui(13.0, if entry.limiting { 600 } else { 400 }),
             color,
             Align2::LEFT_CENTER,
         );
-        for (x, text, column_width) in [
-            (ani_x, format!("{:.0}", entry.a_ni), COL_ANI),
-            (aki_x, theme::fmt1(entry.a_ki), COL_AKI),
-            (ac_x, theme::fmt1(entry.ac), COL_AC),
+        for (x, text, column_width, weight) in [
+            (ani_x, format!("{:.0}", entry.a_ni), COL_ANI, 400),
+            (aki_x, theme::fmt1(entry.a_ki), COL_AKI, 400),
+            (ac_x, theme::fmt1(shown_ac), COL_AC, 500),
         ] {
             theme::paint_line(
                 ui.painter(),
@@ -806,7 +942,7 @@ fn scores_table(ui: &mut Ui, result: &CalcResult) {
                     vec2(column_width, row_height - 6.0),
                 ),
                 &text,
-                FontId::monospace(12.5),
+                theme::mono(12.5, weight),
                 color,
                 Align2::RIGHT_CENTER,
             );
@@ -817,8 +953,8 @@ fn scores_table(ui: &mut Ui, result: &CalcResult) {
             vec2((scale - 10.0).max(40.0), 6.0),
         );
         ui.painter().rect_filled(bar_rect, 3.0, theme::SEPARATOR);
-        let fraction = (entry.ac / 200.0).clamp(0.0, 1.0) as f32;
-        let fill = if entry.ac < 100.0 { WARNING } else { ACCENT };
+        let fraction = (shown_ac / 200.0).clamp(0.0, 1.0) as f32;
+        let fill = if shown_ac < 100.0 { WARNING } else { ACCENT };
         ui.painter().rect_filled(
             egui::Rect::from_min_size(bar_rect.min, vec2(bar_rect.width() * fraction, 6.0)),
             3.0,
@@ -854,7 +990,10 @@ mod tests {
         let mut state = state_with_pea();
         state.mb = "abc".into();
         state.recalc();
-        assert!(state.result.is_none(), "устаревший результат не должен оставаться");
+        assert!(
+            state.result.is_none(),
+            "устаревший результат не должен оставаться"
+        );
         assert!(state.banner.is_some());
     }
 
@@ -863,7 +1002,9 @@ mod tests {
         let mut state = state_with_pea();
         let document = state.document().expect("документ собирается");
         let mut restored = AminoState::new();
-        restored.apply_document(&document).expect("документ загружается");
+        restored
+            .apply_document(&document)
+            .expect("документ загружается");
         assert_eq!(restored.title(), "Горох");
         assert!(!restored.is_dirty());
         let again = restored.document().expect("документ собирается повторно");
@@ -893,6 +1034,26 @@ mod tests {
         let length = state.history.len();
         state.recalc();
         assert_eq!(state.history.len(), length);
+    }
+
+    #[test]
+    fn live_recalc_does_not_write_history() {
+        let mut state = state_with_pea();
+        let length = state.history.len();
+        state.amounts[0] = "1111".into();
+        state.recalc_live();
+        assert!(state.result.is_some());
+        assert_eq!(state.history.len(), length);
+    }
+
+    #[test]
+    fn explicit_recalc_writes_history() {
+        let mut state = state_with_pea();
+        let length = state.history.len();
+        state.amounts[0] = "1111".into();
+        state.recalc();
+        assert!(state.result.is_some());
+        assert_eq!(state.history.len(), length + 1);
     }
 
     #[test]

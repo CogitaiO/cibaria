@@ -5,14 +5,18 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod about;
 mod amino;
 mod bread;
 mod files;
 mod hub;
+mod icons;
+mod motion;
 mod recent;
 mod recipes;
 mod settings;
 mod theme;
+mod toast;
 mod workspace;
 
 use eframe::egui::{self, vec2, Ui};
@@ -38,12 +42,19 @@ fn initial_resize_target(
 }
 
 fn main() -> eframe::Result {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
+        .with_min_inner_size([900.0, 620.0])
+        .with_decorations(true)
+        .with_title("Cibaria");
+    // PNG закоммичен; если его нет или он повреждён — приложение стартует
+    // с нативной иконкой, без паники.
+    match eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon-256.png")) {
+        Ok(icon) => viewport = viewport.with_icon(icon),
+        Err(error) => eprintln!("Cibaria: не удалось загрузить иконку окна: {error}"),
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
-            .with_min_inner_size([900.0, 620.0])
-            .with_decorations(true)
-            .with_title("Cibaria"),
+        viewport,
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
@@ -64,7 +75,9 @@ struct App {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::set_initial_theme(settings::load_theme());
+        let settings = settings::load();
+        theme::set_initial_theme(settings.theme());
+        motion::set_enabled(!settings.reduce_motion);
         theme::install(&cc.egui_ctx);
         if std::env::var_os("AMINO_DEBUG_VIEWPORT").is_some() {
             eprintln!(
@@ -135,18 +148,17 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        ui.painter()
-            .rect_filled(ui.max_rect(), 0.0, theme::CANVAS);
+        ui.painter().rect_filled(ui.max_rect(), 0.0, theme::CANVAS);
         let ctx = ui.ctx().clone();
         self.resize_on_fractional_scale(ui);
 
         let mut open_path = None;
         if self.workspace.is_some() {
-            let action = self
-                .workspace
-                .as_mut()
-                .expect("workspace checked")
-                .ui(ui, &ctx, &mut self.recipes);
+            let action =
+                self.workspace
+                    .as_mut()
+                    .expect("workspace checked")
+                    .ui(ui, &ctx, &mut self.recipes);
             if let workspace::WorkspaceAction::Back = action {
                 if let Some(workspace) = &self.workspace {
                     self.hub.remember(
@@ -170,15 +182,16 @@ impl eframe::App for App {
 
         let title = match &self.workspace {
             Some(workspace) => match workspace.active_title() {
-                Some(document) => format!(
-                    "Cibaria · {} · {document}",
-                    workspace.folder.manifest.name
-                ),
+                Some(document) => {
+                    format!("Cibaria · {} · {document}", workspace.folder.manifest.name)
+                }
                 None => format!("Cibaria · {}", workspace.folder.manifest.name),
             },
             None => "Cibaria".to_string(),
         };
         self.set_title(&ctx, &title);
+        toast::ui(&ctx, if self.workspace.is_some() { 46.0 } else { 12.0 });
+        about::ui(&ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
