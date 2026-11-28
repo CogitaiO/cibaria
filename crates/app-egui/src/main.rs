@@ -1,4 +1,4 @@
-//! Лабораторные расчёты: интерфейс на egui/eframe.
+//! Cibaria: лабораторные расчёты на egui/eframe.
 //!
 //! Оболочка: вкладки работ, нижняя строка состояния, экраны модулей.
 
@@ -37,12 +37,12 @@ fn main() -> eframe::Result {
             .with_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
             .with_min_inner_size([900.0, 620.0])
             .with_decorations(true)
-            .with_title("Лабораторные расчёты"),
+            .with_title("Cibaria — лабораторные расчёты"),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
     eframe::run_native(
-        "amino-calc",
+        "cibaria",
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
     )
@@ -162,13 +162,13 @@ impl eframe::App for App {
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(
-                        RichText::new("Лабораторные расчёты")
-                            .size(13.0)
+                        RichText::new("Cibaria")
+                            .size(15.0)
                             .strong()
                             .color(ACCENT_TEXT),
                     );
                     ui.label(
-                        RichText::new("коллекция работ")
+                        RichText::new("лабораторные расчёты")
                             .size(11.0)
                             .color(TEXT_FAINT),
                     );

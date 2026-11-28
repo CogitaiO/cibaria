@@ -82,13 +82,13 @@ impl AppRoot {
                     .text_sm()
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(ACCENT_TEXT))
-                    .child("Лабораторные расчёты"),
+                    .child("Cibaria"),
             )
             .child(
                 div()
                     .text_xs()
                     .text_color(rgb(TEXT_FAINT))
-                    .child("коллекция работ"),
+                    .child("лабораторные расчёты"),
             );
 
         let bar = div()

@@ -1,4 +1,4 @@
-//! Лабораторные расчёты — десктоп-приложение (Rust + gpui).
+//! Cibaria — десктоп-приложение (Rust + gpui, запасной интерфейс).
 //!
 //! Режимы: Работа 16 (КРАС и БЦ белка сырья) и BreadCalc (выход хлеба).
 
@@ -23,7 +23,7 @@ fn main() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Лабораторные расчёты — Work 16 · BreadCalc".into()),
+                    title: Some("Cibaria — Work 16 · BreadCalc".into()),
                     ..Default::default()
                 }),
                 window_min_size: Some(size(px(1080.0), px(700.0))),

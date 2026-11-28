@@ -1,12 +1,12 @@
 [package]
-name = "amino-calc"
+name = "cibaria"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Лабораторные расчёты: КРАС/БЦ и BreadCalc на egui/eframe"
+description = "Cibaria: КРАС/БЦ и BreadCalc на egui/eframe"
 
 [[bin]]
-name = "amino-calc"
+name = "cibaria"
 path = "src/main.rs"
 
 [dependencies]

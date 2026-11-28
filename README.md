@@ -1,9 +1,12 @@
-# Лабораторные расчёты
+# Cibaria — лабораторные расчёты
 
-Десктоп-приложение на Rust: коллекция лабораторных работ с общим дизайном и
-переключателем режимов. Интерфейс перенесён на `egui`/`eframe`; выпуск —
-этап 3 дорожной карты. Предыдущая версия на `gpui` сохранена как запасная
-(`amino-calc-gpui`).
+**Cibaria** (лат. *cibaria* — «яства, пища») — десктоп-приложение на Rust:
+коллекция лабораторных работ с общим дизайном и переключателем режимов.
+Интерфейс перенесён на `egui`/`eframe`; выпуск — этап 3 дорожной карты.
+Предыдущая версия на `gpui` сохранена как запасная (`cibaria-gpui`).
+
+Историческое имя каталога и репозитория — `amino_calc`; в путях сборки оно
+осталось, но приложение и ярлык называются Cibaria.
 
 | Режим | Что считает | Источник |
 |---|---|---|
@@ -12,9 +15,9 @@
 
 Дизайн — тёмная тема Soft Dark из дизайн-системы PhotoCraft (те же токены,
 иерархия поверхностей и правило контраста ≥ 4.5:1, проверяется тестами).
-Основной интерфейс — `egui`/`eframe 0.37` (release-бинарник `amino-calc`).
+Основной интерфейс — `egui`/`eframe 0.37` (release-бинарник `cibaria`).
 Предыдущий интерфейс на `gpui 0.2.2` остаётся в `crates/app` как
-`amino-calc-gpui`.
+`cibaria-gpui`.
 
 ## Структура
 
@@ -22,11 +25,11 @@
 - `crates/bread-core` — порт Go-проекта `bread_calc`: выражение-движок
   (`expr`), модель параметров/формул (`model`), текстовый формат модели
   (`store`), рецептуры и JSON (`recipe`), отчёт (`report`).
-- `crates/app-egui` — основной интерфейс на egui (пакет `amino-calc`):
+- `crates/app-egui` — основной интерфейс на egui (пакет `cibaria`):
   `main` (оболочка и вкладки), `amino` (КРАС/БЦ), `bread` (BreadCalc),
   `theme` (токены и общие компоненты), `files` (фоновые файловые диалоги
   и атомарная запись).
-- `crates/app` — предыдущий интерфейс на gpui (пакет `amino-calc-gpui`,
+- `crates/app` — предыдущий интерфейс на gpui (пакет `cibaria-gpui`,
   запасной вариант).
 
 ## Запуск
@@ -34,8 +37,8 @@
 ```sh
 cargo test --workspace        # 60 тестов: 9 core + 24 bread-core + 1 отчёты
                               # + 6 gpui + 20 egui-интерфейс
-cargo run -p amino-calc       # основной интерфейс на egui
-cargo run -p amino-calc-gpui  # запасной интерфейс на gpui
+cargo run -p cibaria       # основной интерфейс на egui
+cargo run -p cibaria-gpui  # запасной интерфейс на gpui
 ```
 
 ## Release-сборка и ярлык
@@ -44,14 +47,15 @@ cargo run -p amino-calc-gpui  # запасной интерфейс на gpui
 кадров). Для повседневного запуска — release:
 
 ```sh
-cargo build --release -p amino-calc   # target/release/amino-calc, ~16 МБ
+cargo build --release -p cibaria   # target/release/cibaria, ~16 МБ
 ./scripts/install-desktop.sh          # ярлык в меню GNOME → release-бинарник
 ```
 
-Скрипт создаёт `~/.local/share/applications/amino-calc.desktop` с иконкой
-`assets/icon.svg`, `StartupWMClass=amino-calc` и тем же app-id окна —
-поэтому GNOME группирует окно под ярлыком. После пересборки release ярлык
-подхватывает новый бинарник автоматически (путь не меняется).
+Скрипт создаёт `~/.local/share/applications/cibaria.desktop` с иконкой
+`assets/icon.svg`, `StartupWMClass=cibaria` и тем же app-id окна —
+поэтому GNOME группирует окно под ярлыком. Старый ярлык `amino-calc.desktop`
+удаляется. После пересборки release ярлык подхватывает новый бинарник
+автоматически (путь не меняется).
 
 ## Паритет с Go-версией BreadCalc
 
@@ -64,14 +68,14 @@ cargo build --release -p amino-calc   # target/release/amino-calc, ~16 МБ
 
 ## Статус и следующий этап
 
-Этапы 1–3 готовы. Release-бинарник `amino-calc` — основной, ярлык GNOME
+Этапы 1–3 готовы. Release-бинарник `cibaria` — основной, ярлык GNOME
 запускает именно его:
 - КРАС/БЦ: пресеты, редактирование, живой пересчёт, история, таблица скоров,
   копирование и TXT-отчёт (этап 1);
 - BreadCalc: пресеты, рецептура, параметры, группы, пошаговый расчёт,
   TXT/HTML/JSON и открытие рецептуры (этап 2);
-- выпуск: `cargo build --release -p amino-calc`, ярлык GNOME, app-id
-  `amino-calc`, масштабы 100/125/133/166 % и минимум 900×620 (этап 3).
+- выпуск: `cargo build --release -p cibaria`, ярлык GNOME, app-id
+  `cibaria`, масштабы 100/125/133/166 % и минимум 900×620 (этап 3).
 
 Если КРАС превышает 100 %, БЦ по формуле (11) становится отрицательной.
 Такие данные считаются вышедшими за область методики: в карточке БЦ

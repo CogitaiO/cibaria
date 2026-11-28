@@ -2,7 +2,7 @@
 resolver = "2"
 members = ["crates/core", "crates/bread-core", "crates/app", "crates/app-egui"]
 # Основной выпуск — egui-интерфейс; GPUI-сборка собирается явно:
-#   cargo build --release -p amino-calc-gpui
+#   cargo build --release -p cibaria-gpui
 default-members = ["crates/core", "crates/bread-core", "crates/app-egui"]
 
 [workspace.package]

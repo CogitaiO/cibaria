@@ -1,12 +1,12 @@
 [package]
-name = "amino-calc-gpui"
+name = "cibaria-gpui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Предыдущий интерфейс на GPUI (запасной; выпуск — amino-calc на egui)"
+description = "Cibaria: предыдущий интерфейс на GPUI (запасной)"
 
 [[bin]]
-name = "amino-calc-gpui"
+name = "cibaria-gpui"
 path = "src/main.rs"
 
 [dependencies]
