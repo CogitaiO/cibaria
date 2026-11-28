@@ -28,6 +28,20 @@ cargo test --workspace     # 39 тестов: 8 core + 24 bread-core + 1 отч�
 cargo run -p amino-calc
 ```
 
+## Release-сборка и ярлык
+
+`cargo run` по умолчанию запускает debug-сборку (медленнее в разы по CPU-части
+кадров). Для повседневного запуска — release:
+
+```sh
+cargo build --release -p amino-calc   # target/release/amino-calc, ~18 МБ (debug: ~503 МБ)
+./scripts/install-desktop.sh          # ярлык в меню GNOME → release-бинарник
+```
+
+Скрипт создаёт `~/.local/share/applications/amino-calc.desktop` с иконкой
+`assets/icon.svg`; после пересборки release ярлык подхватывает новый бинарник
+автоматически (путь не меняется).
+
 ## Паритет с Go-версией BreadCalc
 
 - Расчётные эталоны TEST.py (5 пресетов) воспроизводятся с точностью 1e-9.
