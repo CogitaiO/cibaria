@@ -1,0 +1,9 @@
+[package]
+name = "amino-calc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "GUI-приложение Работы 16: расчёт КРАС и БЦ сырья"
+
+[dependencies]
+amino-core = { workspace = true }
