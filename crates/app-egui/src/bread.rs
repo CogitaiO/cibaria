@@ -1249,7 +1249,7 @@ impl BreadState {
             .min_size(vec2(name_width, 32.0));
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = ROW_GAP;
-                ui.add_space(COL_INDEX);
+                ui.allocate_exact_size(vec2(COL_INDEX, 32.0), Sense::hover());
                 if ui.add(add).clicked() {
                     self.rows.push(Row::empty());
                     changed = true;
