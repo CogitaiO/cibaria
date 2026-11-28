@@ -246,11 +246,13 @@ pub struct BreadState {
     editor: Option<ModelEditor>,
     save_model_task: Option<FileTask<PathBuf>>,
     open_model_task: Option<FileTask<Model>>,
+    dirty: bool,
+    model_revision: u64,
 }
 
 impl BreadState {
-    pub fn new() -> Self {
-        let model = default_model();
+    /// Состояние для документа, использующего модель рабочей папки.
+    pub fn with_model(model: Model) -> Self {
         let params = model
             .params
             .iter()
@@ -278,6 +280,8 @@ impl BreadState {
             editor: None,
             save_model_task: None,
             open_model_task: None,
+            dirty: true,
+            model_revision: 0,
         };
         this.load_preset(0);
         this
@@ -306,6 +310,7 @@ impl BreadState {
         groups: &HashMap<String, bool>,
     ) {
         self.preset_idx = None;
+        self.dirty = true;
         self.name = name.to_string();
         self.rows = recipe.iter().map(Row::from_ingredient).collect();
         for field in &mut self.params {
@@ -329,6 +334,7 @@ impl BreadState {
 
     fn new_recipe(&mut self) {
         self.preset_idx = None;
+        self.dirty = true;
         self.name.clear();
         self.rows = vec![Row::empty()];
         for field in &mut self.params {
@@ -367,6 +373,7 @@ impl BreadState {
     }
 
     fn reset_defaults(&mut self) {
+        self.dirty = true;
         for field in &mut self.params {
             field.value = theme::fmt_num(field.param.value);
         }
@@ -494,6 +501,7 @@ impl BreadState {
 
     fn apply_document(&mut self, document: Document) -> Result<(), String> {
         document.validate()?;
+        self.dirty = true;
         if document.parameters.len() != self.model.params.len()
             || document.groups.len() != self.model.groups().len()
         {
@@ -567,7 +575,7 @@ impl BreadState {
         self.editor = Some(ModelEditor::from_model(&self.model));
     }
 
-    fn apply_model(&mut self, model: Model) {
+    fn replace_model(&mut self, model: Model) {
         let values: HashMap<String, String> = self
             .params
             .drain(..)
@@ -597,7 +605,65 @@ impl BreadState {
             })
             .collect();
         self.preset_idx = None;
+        self.dirty = true;
         self.recalc();
+    }
+
+    pub(crate) fn apply_model(&mut self, model: Model) {
+        self.replace_model(model);
+        self.model_revision += 1;
+    }
+
+    /// Применяет модель, изменённую в другой вкладке рабочей папки.
+    pub fn install_model(&mut self, model: &Model, revision: u64) {
+        self.replace_model(model.clone());
+        self.model_revision = revision;
+    }
+
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
+    pub fn model_revision(&self) -> u64 {
+        self.model_revision
+    }
+
+    pub fn set_model_revision(&mut self, revision: u64) {
+        self.model_revision = revision;
+    }
+
+    pub fn title(&self) -> String {
+        if self.name.trim().is_empty() {
+            "Новая рецептура".to_string()
+        } else {
+            self.name.trim().to_string()
+        }
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+
+    pub fn set_title(&mut self, title: impl Into<String>) {
+        self.name = title.into();
+        self.preset_idx = None;
+        self.dirty = true;
+        self.recalc();
+    }
+
+    pub fn document_for_workspace(&mut self) -> Result<Document, String> {
+        self.build_document()
+            .ok_or_else(|| self.error.clone().unwrap_or_else(|| "Проверьте рецептуру".into()))
+    }
+
+    pub fn apply_workspace_document(&mut self, document: Document) -> Result<(), String> {
+        self.apply_document(document)?;
+        self.mark_clean();
+        Ok(())
     }
 
     fn save_model(&mut self, ctx: &egui::Context) {
@@ -689,10 +755,6 @@ impl BreadState {
             },
             Err(error) => self.error = Some(error),
         }
-    }
-
-    pub fn open_recipe(&mut self, ctx: &egui::Context) {
-        self.open_json(ctx);
     }
 
     fn open_json(&mut self, ctx: &egui::Context) {
@@ -840,6 +902,7 @@ impl BreadState {
                         });
                 }
                 if changed {
+                    self.dirty = true;
                     self.recalc();
                 }
             });
@@ -1704,7 +1767,7 @@ mod tests {
     use std::collections::HashMap;
 
     fn state_with_preset(index: usize) -> BreadState {
-        let mut state = BreadState::new();
+        let mut state = BreadState::with_model(default_model());
         state.load_preset(index);
         state
     }

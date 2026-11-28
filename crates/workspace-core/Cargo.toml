@@ -1,0 +1,16 @@
+[package]
+name = "workspace-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cibaria: формат рабочей папки, манифест и документы расчётов"
+
+[lib]
+name = "workspace_core"
+path = "src/lib.rs"
+
+[dependencies]
+amino-core = { workspace = true }
+bread-core = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

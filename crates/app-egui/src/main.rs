@@ -1,18 +1,20 @@
-//! Cibaria: расчёты состава и выхода на egui/eframe.
+//! Cibaria: лабораторные расчёты на egui/eframe.
 //!
-//! Оболочка: вкладки режимов, нижняя строка состояния, экраны модулей.
+//! Оболочка: стартовый экран, рабочая папка, вкладки расчётов и общие
+//! компоненты. Состояние расчётов живёт в документах открытой папки.
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod amino;
 mod bread;
 mod files;
+mod hub;
+mod recent;
 mod recipes;
 mod theme;
+mod workspace;
 
-use eframe::egui::{self, vec2, Align, Layout, RichText, Ui};
-
-use theme::{ACCENT_TEXT, TEXT_FAINT};
+use eframe::egui::{self, vec2, Ui};
 
 const WINDOW_WIDTH: f32 = 1280.0;
 const WINDOW_HEIGHT: f32 = 820.0;
@@ -51,33 +53,12 @@ fn main() -> eframe::Result {
     )
 }
 
-#[derive(PartialEq, Eq, Clone, Copy)]
-enum Mode {
-    Amino,
-    Bread,
-}
-
-impl Mode {
-    fn hints(self) -> &'static str {
-        match self {
-            Mode::Amino => {
-                "Enter: пересчёт · Ctrl+S: сохранить отчёт · Ctrl+V: вставить · Tab: переходы"
-            }
-            Mode::Bread => {
-                "Enter: пересчёт · Ctrl+S: сохранить TXT · Ctrl+O: открыть рецептуру · Tab: переходы"
-            }
-        }
-    }
-}
-
 struct App {
-    mode: Mode,
-    amino: amino::AminoState,
-    bread: bread::BreadState,
+    hub: hub::Hub,
+    workspace: Option<workspace::WorkspaceState>,
     recipes: recipes::UserRecipes,
-    /// На fractional-scale Wayland winit иногда создаёт окно меньше
-    /// запрошенного; возвращаем ему проектный размер после первого кадра.
     sized: u8,
+    last_title: String,
 }
 
 impl App {
@@ -94,134 +75,115 @@ impl App {
             );
         }
         Self {
-            mode: Mode::Amino,
-            amino: amino::AminoState::new(),
-            bread: bread::BreadState::new(),
+            hub: hub::Hub::new(),
+            workspace: None,
             recipes: recipes::UserRecipes::load(),
             sized: 0,
+            last_title: "Cibaria".to_string(),
         }
     }
-}
 
-fn tab(ui: &mut Ui, title: &str, subtitle: &str, selected: bool) -> bool {
-    theme::choice(ui, 200.0, title, subtitle, selected).clicked()
+    fn set_title(&mut self, ctx: &egui::Context, title: &str) {
+        if self.last_title != title {
+            self.last_title = title.to_string();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.to_string()));
+        }
+    }
+
+    fn open_workspace(&mut self, path: std::path::PathBuf) {
+        match workspace::WorkspaceState::open(&path) {
+            Ok(workspace) => {
+                self.hub.clear_error();
+                self.hub.remember(
+                    &workspace.folder.root,
+                    &workspace.folder.manifest.name,
+                    workspace.documents.len(),
+                );
+                self.workspace = Some(workspace);
+            }
+            Err(error) => self.hub.set_error(error),
+        }
+    }
+
+    fn resize_on_fractional_scale(&mut self, ui: &Ui) {
+        if self.sized >= 3 {
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        self.sized += 1;
+        let ppp = ctx.pixels_per_point();
+        if let Some(screen) = ctx.input(|i| i.raw.screen_rect) {
+            if std::env::var_os("AMINO_DEBUG_VIEWPORT").is_some() {
+                eprintln!(
+                    "frame {} ppp={ppp} screen={screen:?} monitor={:?}",
+                    self.sized,
+                    ctx.input(|i| i.viewport().monitor_size)
+                );
+            }
+            if self.sized >= 2 {
+                let monitor = ctx.input(|i| i.viewport().monitor_size);
+                if let Some(target) = initial_resize_target(ppp, screen.size(), monitor) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
+                }
+            }
+        }
+        ctx.request_repaint();
+    }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        ui.painter().rect_filled(ui.max_rect(), 0.0, theme::CANVAS);
+        ui.painter()
+            .rect_filled(ui.max_rect(), 0.0, theme::CANVAS);
         let ctx = ui.ctx().clone();
-        if self.sized < 3 {
-            self.sized += 1;
-            let ppp = ctx.pixels_per_point();
-            if let Some(screen) = ctx.input(|i| i.raw.screen_rect) {
-                if std::env::var_os("AMINO_DEBUG_VIEWPORT").is_some() {
-                    eprintln!(
-                        "frame {} ppp={ppp} screen={screen:?} monitor={:?}",
-                        self.sized,
-                        ctx.input(|i| i.viewport().monitor_size)
+        self.resize_on_fractional_scale(ui);
+
+        let mut open_path = None;
+        if self.workspace.is_some() {
+            let action = self
+                .workspace
+                .as_mut()
+                .expect("workspace checked")
+                .ui(ui, &ctx, &mut self.recipes);
+            if let workspace::WorkspaceAction::Back = action {
+                if let Some(workspace) = &self.workspace {
+                    self.hub.remember(
+                        &workspace.folder.root,
+                        &workspace.folder.manifest.name,
+                        workspace.documents.len(),
                     );
                 }
-                if self.sized >= 2 {
-                    let monitor = ctx.input(|i| i.viewport().monitor_size);
-                    if let Some(target) = initial_resize_target(ppp, screen.size(), monitor) {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
-                    }
-                }
+                self.workspace = None;
+                ctx.request_repaint();
             }
+        } else {
+            if let hub::HubAction::Open(path) = self.hub.ui(ui, &ctx) {
+                open_path = Some(path);
+            }
+        }
+        if let Some(path) = open_path {
+            self.open_workspace(path);
             ctx.request_repaint();
         }
 
-        let (enter, save, open) = ctx.input(|input| {
-            (
-                input.key_pressed(egui::Key::Enter),
-                input.modifiers.command && input.key_pressed(egui::Key::S),
-                input.modifiers.command && input.key_pressed(egui::Key::O),
-            )
-        });
-        match self.mode {
-            Mode::Amino => {
-                if save {
-                    self.amino.save_report(&ctx);
-                }
-                if enter {
-                    self.amino.recalc();
-                }
+        let title = match &self.workspace {
+            Some(workspace) => match workspace.active_title() {
+                Some(document) => format!(
+                    "Cibaria · {} · {document}",
+                    workspace.folder.manifest.name
+                ),
+                None => format!("Cibaria · {}", workspace.folder.manifest.name),
+            },
+            None => "Cibaria".to_string(),
+        };
+        self.set_title(&ctx, &title);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(workspace) = &mut self.workspace {
+            if let Err(error) = workspace.save_all() {
+                eprintln!("Cibaria: не удалось сохранить рабочую папку при выходе: {error}");
             }
-            Mode::Bread => {
-                if save {
-                    self.bread.save_txt(&ctx);
-                }
-                if open {
-                    self.bread.open_recipe(&ctx);
-                }
-                if enter {
-                    self.bread.recalc_from_ui();
-                }
-            }
-        }
-
-        egui::Panel::top("top-bar")
-            .exact_size(56.0)
-            .frame(theme::chrome_frame())
-            .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.label(
-                        RichText::new("Cibaria")
-                            .size(15.0)
-                            .strong()
-                            .color(ACCENT_TEXT),
-                    );
-                    ui.label(
-                        RichText::new("состав и выход")
-                            .size(11.0)
-                            .color(TEXT_FAINT),
-                    );
-                    ui.add_space(14.0);
-                    if tab(
-                        ui,
-                        "КРАС и БЦ",
-                        "аминокислотный состав",
-                        self.mode == Mode::Amino,
-                    ) {
-                        self.mode = Mode::Amino;
-                    }
-                    if tab(
-                        ui,
-                        "BreadCalc",
-                        "выход и потери",
-                        self.mode == Mode::Bread,
-                    ) {
-                        self.mode = Mode::Bread;
-                    }
-                });
-            });
-
-        egui::Panel::bottom("bottom-bar")
-            .exact_size(36.0)
-            .frame(theme::chrome_frame())
-            .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.label(
-                        RichText::new(self.mode.hints())
-                            .size(11.5)
-                            .color(TEXT_FAINT),
-                    );
-                    let status = match self.mode {
-                        Mode::Amino => self.amino.status(),
-                        Mode::Bread => self.bread.status(),
-                    };
-                    if let Some(status) = status {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(RichText::new(status).size(11.5).color(ACCENT_TEXT));
-                        });
-                    }
-                });
-            });
-
-        match self.mode {
-            Mode::Amino => self.amino.ui(ui, &ctx, &mut self.recipes),
-            Mode::Bread => self.bread.ui(ui, &ctx, &mut self.recipes),
         }
     }
 }

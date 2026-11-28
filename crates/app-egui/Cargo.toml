@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 amino-core = { workspace = true }
 bread-core = { workspace = true }
+workspace-core = { workspace = true }
 eframe = { version = "0.37", default-features = false, features = [
     "glow",
     "wayland",

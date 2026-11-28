@@ -1,9 +1,20 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/bread-core", "crates/app", "crates/app-egui"]
+members = [
+    "crates/core",
+    "crates/bread-core",
+    "crates/workspace-core",
+    "crates/app",
+    "crates/app-egui",
+]
 # Основной выпуск — egui-интерфейс; GPUI-сборка собирается явно:
 #   cargo build --release -p cibaria-gpui
-default-members = ["crates/core", "crates/bread-core", "crates/app-egui"]
+default-members = [
+    "crates/core",
+    "crates/bread-core",
+    "crates/workspace-core",
+    "crates/app-egui",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +24,7 @@ license = "MIT"
 [workspace.dependencies]
 amino-core = { path = "crates/core" }
 bread-core = { path = "crates/bread-core" }
+workspace-core = { path = "crates/workspace-core" }
 gpui = "0.2.2"
 
 # xattr 0.2.3 (тянется транзитивно zed-async-tar → gpui_http_client) ссылается на

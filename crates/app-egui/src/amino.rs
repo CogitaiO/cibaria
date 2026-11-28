@@ -12,6 +12,8 @@ use eframe::egui::{
 };
 use eframe::egui::scroll_area::ScrollBarVisibility;
 
+use workspace_core::AminoDocument;
+
 use crate::files::{FileTask, Format};
 use crate::recipes::{AminoRecipe, UserRecipes};
 use crate::theme::{
@@ -44,6 +46,7 @@ pub struct AminoState {
     status: Option<String>,
     status_at: Option<Instant>,
     save_task: Option<FileTask<PathBuf>>,
+    dirty: bool,
 }
 
 impl AminoState {
@@ -61,12 +64,14 @@ impl AminoState {
             status: None,
             status_at: None,
             save_task: None,
+            dirty: true,
         };
         this.load_preset(0);
         this
     }
 
     fn fill(&mut self, input: &Input) {
+        self.dirty = true;
         self.name = input.name.clone();
         self.mb = theme::fmt_num(input.protein_per_100g);
         for (i, value) in input.amounts_mg_per_100g.iter().enumerate() {
@@ -123,6 +128,48 @@ impl AminoState {
         self.result = None;
         self.banner = None;
         self.status = None;
+        self.dirty = true;
+    }
+
+    pub fn title(&self) -> String {
+        if self.name.trim().is_empty() {
+            "Без названия".to_string()
+        } else {
+            self.name.trim().to_string()
+        }
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+
+    pub fn set_title(&mut self, title: impl Into<String>) {
+        self.name = title.into();
+        self.active_preset = None;
+        self.dirty = true;
+        self.recalc();
+    }
+
+    /// Собирает документ для сохранения в рабочую папку.
+    pub fn document(&mut self) -> Result<AminoDocument, String> {
+        let input = self
+            .build_input()
+            .ok_or_else(|| "Проверьте поля перед сохранением".to_string())?;
+        if input.name.trim().is_empty() {
+            return Err("Укажите название сырья".into());
+        }
+        Ok(AminoDocument::from_input(&input))
+    }
+
+    pub fn apply_document(&mut self, document: &AminoDocument) -> Result<(), String> {
+        document.validate()?;
+        self.load_input(document.to_input());
+        self.mark_clean();
+        Ok(())
     }
 
     fn build_input(&mut self) -> Option<Input> {
@@ -543,6 +590,7 @@ impl AminoState {
         });
         if changed {
             self.active_preset = None;
+            self.dirty = true;
             self.recalc();
         }
     }
@@ -808,6 +856,18 @@ mod tests {
         state.recalc();
         assert!(state.result.is_none(), "устаревший результат не должен оставаться");
         assert!(state.banner.is_some());
+    }
+
+    #[test]
+    fn workspace_document_roundtrip_clears_dirty() {
+        let mut state = state_with_pea();
+        let document = state.document().expect("документ собирается");
+        let mut restored = AminoState::new();
+        restored.apply_document(&document).expect("документ загружается");
+        assert_eq!(restored.title(), "Горох");
+        assert!(!restored.is_dirty());
+        let again = restored.document().expect("документ собирается повторно");
+        assert_eq!(again, document);
     }
 
     #[test]

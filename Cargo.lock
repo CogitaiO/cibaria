@@ -1098,6 +1098,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "winit",
+ "workspace-core",
 ]
 
 [[package]]
@@ -8497,6 +8498,16 @@ dependencies = [
  "wayland-client",
  "wayland-protocols 0.32.13",
  "wayland-protocols-wlr",
+]
+
+[[package]]
+name = "workspace-core"
+version = "0.1.0"
+dependencies = [
+ "amino-core",
+ "bread-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
