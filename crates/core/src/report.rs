@@ -47,7 +47,15 @@ pub fn format_report(r: &CalcResult) -> String {
     );
     let _ = writeln!(s);
     let _ = writeln!(s, "КРАС = Σ(AC_i − AC_min) / n = {:.1} %", r.kras);
-    let _ = writeln!(s, "БЦ   = 100 − КРАС          = {:.1} %", r.bc);
+    if r.bc_out_of_range() {
+        let _ = writeln!(s, "БЦ   = 100 − КРАС          = — (вне области методики)");
+        let _ = writeln!(
+            s,
+            "Проверьте исходные данные: КРАС > 100 %, БЦ по формуле (11) отрицательна."
+        );
+    } else {
+        let _ = writeln!(s, "БЦ   = 100 − КРАС          = {:.1} %", r.bc);
+    }
     let _ = writeln!(s);
     let _ = writeln!(s, "Заключение: белок сырья — {}.", r.verdict());
     s

@@ -131,6 +131,25 @@ fn verdict_thresholds() {
 }
 
 #[test]
+fn out_of_range_bc_is_not_shown_as_negative() {
+    // Лишний ноль в валине: КРАС > 100 %, БЦ по формуле (11) отрицательна.
+    let mut input = pea();
+    input.amounts_mg_per_100g[0] = 10_100.0;
+    let r = calculate(&input).expect("формально число корректно");
+
+    assert!(r.bc < 0.0, "bc = {}", r.bc);
+    assert!(r.bc_out_of_range());
+    assert!(r.verdict().contains("вне области методики"));
+
+    let text = report::format_report(&r);
+    assert!(text.contains("вне области методики"));
+    assert!(
+        !text.contains("-61.8"),
+        "отрицательная БЦ не должна попадать в отчёт: {text}"
+    );
+}
+
+#[test]
 fn report_contains_key_results() {
     let r = calculate(&pea()).unwrap();
     let text = report::format_report(&r);

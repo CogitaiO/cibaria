@@ -311,10 +311,15 @@ impl AminoState {
                 } else {
                     entry.input.name.clone()
                 };
+                let bc = if entry.bc_out_of_range() {
+                    "—".to_string()
+                } else {
+                    theme::fmt1(entry.bc)
+                };
                 let note = format!(
                     "КРАС {} · БЦ {} · {}",
                     theme::fmt1(entry.kras),
-                    theme::fmt1(entry.bc),
+                    bc,
                     entry.limiting.name_ru()
                 );
                 (name, note)
@@ -484,6 +489,12 @@ impl AminoState {
             return;
         };
 
+        let bc_out = result.bc_out_of_range();
+        let bc_value = if bc_out {
+            "—".to_string()
+        } else {
+            theme::fmt1(result.bc)
+        };
         ui.columns(2, |columns| {
             theme::metric(
                 &mut columns[0],
@@ -495,12 +506,49 @@ impl AminoState {
             theme::metric(
                 &mut columns[1],
                 "БЦ",
-                &theme::fmt1(result.bc),
-                "%",
-                "биологическая ценность",
+                &bc_value,
+                if bc_out { "" } else { "%" },
+                if bc_out {
+                    "вне области методики"
+                } else {
+                    "биологическая ценность"
+                },
             );
         });
         ui.add_space(10.0);
+        if bc_out {
+            if let Some(outlier) = result
+                .entries
+                .iter()
+                .max_by(|a, b| a.ac.total_cmp(&b.ac))
+            {
+                egui::Frame::NONE
+                    .fill(theme::DANGER_BG)
+                    .corner_radius(RADIUS)
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            RichText::new("БЦ по формуле (11) отрицательна")
+                                .size(13.0)
+                                .strong()
+                                .color(DANGER),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "КРАС {} %. Наибольший скор: {} — {} % (шкала 0–200 %). \
+                                 Проверьте A_ni и содержание белка — возможно, лишний ноль.",
+                                theme::fmt1(result.kras),
+                                outlier.acid.name_ru(),
+                                theme::fmt1(outlier.ac),
+                            ))
+                            .size(12.0)
+                            .color(TEXT_DIM),
+                        );
+                    });
+            }
+            ui.add_space(10.0);
+        }
 
         egui::Frame::NONE
             .fill(theme::WARNING_BG)

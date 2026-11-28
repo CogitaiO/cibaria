@@ -12,7 +12,7 @@ use bread_core::{
     Document, Ingredient, Inputs, Model, Param, Preset,
 };
 use eframe::egui::{
-    self, vec2, Align2, FontId, Label, RichText, Stroke, TextEdit, Ui,
+    self, vec2, Align2, FontId, Label, RichText, Sense, Stroke, TextEdit, Ui,
 };
 use eframe::egui::scroll_area::ScrollBarVisibility;
 
@@ -670,16 +670,14 @@ impl BreadState {
                 let moisture_error = row_errors.contains(&(index, 2));
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = ROW_GAP;
-                    ui.allocate_ui_with_layout(
-                        vec2(COL_INDEX, 32.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.label(
-                                RichText::new((index + 1).to_string())
-                                    .size(11.5)
-                                    .color(TEXT_FAINT),
-                            );
-                        },
+                    let (index_rect, _) =
+                        ui.allocate_exact_size(vec2(COL_INDEX, 32.0), Sense::hover());
+                    ui.painter().text(
+                        index_rect.left_center(),
+                        Align2::LEFT_CENTER,
+                        (index + 1).to_string(),
+                        FontId::proportional(11.5),
+                        TEXT_FAINT,
                     );
                     let row = &mut self.rows[index];
                     if text_field(ui, &mut row.name, name_width, name_error, false).changed() {
@@ -717,11 +715,15 @@ impl BreadState {
             .fill(CARD)
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .corner_radius(RADIUS_SM)
-            .min_size(vec2(ui.available_width(), 32.0));
-            if ui.add(add).clicked() {
-                self.rows.push(Row::empty());
-                changed = true;
-            }
+            .min_size(vec2(name_width, 32.0));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = ROW_GAP;
+                ui.add_space(COL_INDEX);
+                if ui.add(add).clicked() {
+                    self.rows.push(Row::empty());
+                    changed = true;
+                }
+            });
             ui.add_space(8.0);
 
             let quick: Vec<Ingredient> = self
