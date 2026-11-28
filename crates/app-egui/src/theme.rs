@@ -21,6 +21,8 @@ pub const TEXT_FAINT: Color32 = Color32::from_rgb(0xBE, 0xBE, 0xCE);
 pub const ACCENT: Color32 = Color32::from_rgb(0x8A, 0x9A, 0xE8);
 pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0xBE, 0xC8, 0xFC);
 pub const PRIMARY_BG: Color32 = Color32::from_rgb(0x56, 0x68, 0xC4);
+pub const PRIMARY_HOVER: Color32 = Color32::from_rgb(0x5D, 0x6F, 0xCE);
+pub const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0x4A, 0x5B, 0xB4);
 pub const PRIMARY_TEXT: Color32 = Color32::WHITE;
 pub const DANGER: Color32 = Color32::from_rgb(0xFA, 0xA0, 0xAC);
 pub const WARNING: Color32 = Color32::from_rgb(0xF0, 0xC8, 0x82);
@@ -107,25 +109,163 @@ pub fn section_title(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(16.0).strong());
 }
 
-pub fn primary(text: &str) -> Button<'_> {
-    Button::new(RichText::new(text).color(PRIMARY_TEXT).strong())
-        .fill(PRIMARY_BG)
-        .corner_radius(RADIUS)
-        .min_size(vec2(0.0, 34.0))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ButtonKind {
+    Primary,
+    Outline,
+    Secondary,
+    Ghost,
+    DangerOutline,
 }
 
-pub fn outline(text: &str) -> Button<'_> {
-    Button::new(RichText::new(text).color(ACCENT_TEXT))
-        .fill(CARD)
-        .stroke(Stroke::new(1.0, ACCENT))
-        .corner_radius(RADIUS)
-        .min_size(vec2(0.0, 34.0))
+/// Кнопка с собственными состояниями: наведение и нажатие всегда заметны.
+/// `Button::fill`/`stroke` в egui фиксируют цвет для всех состояний, поэтому
+/// здесь меняются визуалы виджетов до отрисовки.
+pub struct ThemedButton<'a> {
+    text: &'a str,
+    kind: ButtonKind,
+    wide: bool,
 }
 
-pub fn action(text: &str) -> Button<'_> {
-    Button::new(RichText::new(text).color(TEXT_DIM))
-        .frame(false)
-        .min_size(vec2(0.0, 34.0))
+impl ThemedButton<'_> {
+    /// Растянуть кнопку на доступную ширину.
+    pub fn wide(mut self) -> Self {
+        self.wide = true;
+        self
+    }
+}
+
+impl egui::Widget for ThemedButton<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        ui.scope(|ui| {
+            let widgets = &mut ui.style_mut().visuals.widgets;
+            match self.kind {
+                ButtonKind::Primary => {
+                    widgets.inactive.weak_bg_fill = PRIMARY_BG;
+                    widgets.inactive.fg_stroke = Stroke::new(1.0, PRIMARY_TEXT);
+                    widgets.inactive.bg_stroke = Stroke::NONE;
+                    widgets.hovered.weak_bg_fill = PRIMARY_HOVER;
+                    widgets.hovered.fg_stroke = Stroke::new(1.0, PRIMARY_TEXT);
+                    widgets.hovered.bg_stroke = Stroke::NONE;
+                    widgets.active.weak_bg_fill = PRIMARY_PRESSED;
+                    widgets.active.fg_stroke = Stroke::new(1.0, PRIMARY_TEXT);
+                    widgets.active.bg_stroke = Stroke::NONE;
+                }
+                ButtonKind::Outline => {
+                    widgets.inactive.weak_bg_fill = CARD;
+                    widgets.inactive.fg_stroke = Stroke::new(1.0, ACCENT_TEXT);
+                    widgets.inactive.bg_stroke = Stroke::new(1.0, ACCENT);
+                    widgets.hovered.weak_bg_fill = HOVER;
+                    widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
+                    widgets.hovered.bg_stroke = Stroke::new(1.5, ACCENT_TEXT);
+                    widgets.active.weak_bg_fill = PRESSED;
+                    widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
+                    widgets.active.bg_stroke = Stroke::new(1.5, ACCENT_TEXT);
+                }
+                ButtonKind::Secondary => {
+                    widgets.inactive.weak_bg_fill = FIELD;
+                    widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_DIM);
+                    widgets.inactive.bg_stroke = Stroke::new(1.0, FIELD_BORDER);
+                    widgets.hovered.weak_bg_fill = HOVER;
+                    widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
+                    widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+                    widgets.active.weak_bg_fill = PRESSED;
+                    widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
+                    widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
+                }
+                ButtonKind::Ghost => {
+                    widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                    widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_DIM);
+                    widgets.inactive.bg_stroke = Stroke::NONE;
+                    widgets.hovered.weak_bg_fill = HOVER;
+                    widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
+                    widgets.hovered.bg_stroke = Stroke::NONE;
+                    widgets.active.weak_bg_fill = PRESSED;
+                    widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
+                    widgets.active.bg_stroke = Stroke::NONE;
+                }
+                ButtonKind::DangerOutline => {
+                    widgets.inactive.weak_bg_fill = CARD;
+                    widgets.inactive.fg_stroke = Stroke::new(1.0, DANGER);
+                    widgets.inactive.bg_stroke = Stroke::new(1.0, DANGER);
+                    widgets.hovered.weak_bg_fill = DANGER_BG;
+                    widgets.hovered.fg_stroke = Stroke::new(1.0, DANGER);
+                    widgets.hovered.bg_stroke = Stroke::new(1.5, DANGER);
+                    widgets.active.weak_bg_fill = DANGER_BG;
+                    widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
+                    widgets.active.bg_stroke = Stroke::new(1.5, DANGER);
+                }
+            }
+            let mut text = RichText::new(self.text);
+            if self.kind == ButtonKind::Primary {
+                text = text.strong();
+            }
+            let width = if self.wide { ui.available_width() } else { 0.0 };
+            ui.add(
+                Button::new(text)
+                    .corner_radius(RADIUS)
+                    .min_size(vec2(width, 34.0)),
+            )
+        })
+        .inner
+    }
+}
+
+pub fn primary(text: &str) -> ThemedButton<'_> {
+    ThemedButton { text, kind: ButtonKind::Primary, wide: false }
+}
+
+pub fn outline(text: &str) -> ThemedButton<'_> {
+    ThemedButton { text, kind: ButtonKind::Outline, wide: false }
+}
+
+pub fn secondary(text: &str) -> ThemedButton<'_> {
+    ThemedButton { text, kind: ButtonKind::Secondary, wide: false }
+}
+
+pub fn action(text: &str) -> ThemedButton<'_> {
+    ThemedButton { text, kind: ButtonKind::Ghost, wide: false }
+}
+
+pub fn danger_outline(text: &str) -> ThemedButton<'_> {
+    ThemedButton { text, kind: ButtonKind::DangerOutline, wide: false }
+}
+
+/// Маленькая «×» для удаления строки списка: подсвечивается красным.
+pub fn remove_icon(ui: &mut Ui) -> Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = vec2(5.0, 1.0);
+        let widgets = &mut ui.style_mut().visuals.widgets;
+        widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+        widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_FAINT);
+        widgets.inactive.bg_stroke = Stroke::NONE;
+        widgets.hovered.weak_bg_fill = DANGER_BG;
+        widgets.hovered.fg_stroke = Stroke::new(1.0, DANGER);
+        widgets.hovered.bg_stroke = Stroke::NONE;
+        widgets.active.weak_bg_fill = DANGER_BG;
+        widgets.active.fg_stroke = Stroke::new(1.0, DANGER);
+        widgets.active.bg_stroke = Stroke::NONE;
+        ui.add(
+            Button::new(RichText::new("×").size(15.0))
+                .corner_radius(RADIUS_SM)
+                .min_size(vec2(24.0, 24.0)),
+        )
+    })
+    .inner
+}
+
+pub fn error_banner(ui: &mut Ui, text: &str) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        Frame::NONE
+            .fill(DANGER_BG)
+            .corner_radius(RADIUS_SM)
+            .inner_margin(Margin::symmetric(12, 9))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(text).size(12.5).color(DANGER));
+            });
+    });
 }
 
 /// Одна кнопка на всю плитку; текст не регистрирует отдельные области ввода.
@@ -143,7 +283,7 @@ pub fn choice(ui: &mut Ui, width: f32, title: &str, subtitle: &str, selected: bo
     } else {
         Color32::TRANSPARENT
     };
-    let stroke = if response.has_focus() || selected {
+    let stroke = if response.has_focus() || selected || response.hovered() {
         Stroke::new(1.0, ACCENT)
     } else {
         Stroke::NONE
@@ -255,7 +395,11 @@ mod tests {
         }
         assert!(contrast(ACCENT_TEXT, CARD) >= 4.5);
         assert!(contrast(PRIMARY_TEXT, PRIMARY_BG) >= 4.5);
+        assert!(contrast(PRIMARY_TEXT, PRIMARY_HOVER) >= 4.5);
+        assert!(contrast(PRIMARY_TEXT, PRIMARY_PRESSED) >= 4.5);
         assert!(contrast(DANGER, DANGER_BG) >= 4.5);
+        assert!(contrast(DANGER, CARD) >= 4.5);
+        assert!(contrast(DANGER, HOVER) >= 4.5);
         assert!(contrast(WARNING, WARNING_BG) >= 4.5);
     }
 

@@ -17,7 +17,7 @@ use workspace_core::AminoDocument;
 use crate::files::{FileTask, Format};
 use crate::recipes::{AminoRecipe, UserRecipes};
 use crate::theme::{
-    self, ACCENT, ACCENT_TEXT, DANGER, RADIUS, RADIUS_SM, TEXT, TEXT_DIM, TEXT_FAINT, WARNING,
+    self, ACCENT, ACCENT_TEXT, DANGER, RADIUS, RADIUS_SM, TEXT, TEXT_DIM, WARNING,
 };
 
 const COL_GAP: f32 = 12.0;
@@ -388,8 +388,7 @@ impl AminoState {
                 if theme::choice(ui, choice_width, name, note, false).clicked() {
                     load_user = Some(index);
                 }
-                if ui
-                    .add(egui::Button::new(RichText::new("×").color(TEXT_FAINT)).frame(false))
+                if theme::remove_icon(ui)
                     .on_hover_text("Удалить рецептуру")
                     .clicked()
                 {
@@ -409,10 +408,11 @@ impl AminoState {
             }
         }
         ui.add_space(6.0);
-        if ui.add(theme::outline("Сохранить текущую")).clicked() {
+        if ui.add(theme::outline("Сохранить текущую").wide()).clicked() {
             self.save_user_recipe(recipes);
         }
-        if ui.add(theme::action("Новая")).clicked() {
+        ui.add_space(6.0);
+        if ui.add(theme::secondary("+ Новая").wide()).clicked() {
             self.reset();
         }
 

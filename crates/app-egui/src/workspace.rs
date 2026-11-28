@@ -80,6 +80,7 @@ pub struct WorkspaceState {
     status: Option<String>,
     status_at: Option<Instant>,
     error: Option<String>,
+    save_error: Option<String>,
     back_pending: bool,
     close_pending: bool,
 }
@@ -117,6 +118,7 @@ impl WorkspaceState {
             status: None,
             status_at: None,
             error: None,
+            save_error: None,
             back_pending: false,
             close_pending: false,
         })
@@ -125,7 +127,9 @@ impl WorkspaceState {
     pub fn save_all(&mut self) -> Result<(), String> {
         for index in 0..self.documents.len() {
             if self.documents[index].state.is_dirty() {
-                self.save_document(index)?;
+                let title = self.documents[index].state.title();
+                self.save_document(index)
+                    .map_err(|error| format!("«{title}»: {error}"))?;
             }
         }
         Ok(())
@@ -300,6 +304,7 @@ impl WorkspaceState {
     fn request_back(&mut self) -> WorkspaceAction {
         if self.any_dirty() {
             self.back_pending = true;
+            self.save_error = None;
             WorkspaceAction::None
         } else {
             WorkspaceAction::Back
@@ -315,6 +320,7 @@ impl WorkspaceState {
         if ctx.input(|input| input.viewport().close_requested()) && self.any_dirty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.close_pending = true;
+            self.save_error = None;
         }
 
         if let Some(at) = self.status_at {
@@ -497,17 +503,32 @@ impl WorkspaceState {
 
         if self.back_pending || self.close_pending {
             let mut save_and_leave = false;
+            let mut discard_and_leave = false;
             let mut cancel = false;
+            let closing = self.close_pending;
             egui::Window::new("Несохранённые расчёты")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
+                    ui.set_max_width(460.0);
                     ui.label("В папке есть несохранённые изменения.");
-                    ui.add_space(10.0);
+                    if let Some(error) = &self.save_error {
+                        ui.add_space(8.0);
+                        theme::error_banner(ui, error);
+                        ui.add_space(2.0);
+                        theme::faint(
+                            ui,
+                            "Исправьте подсвеченные поля или выйдите без сохранения.",
+                        );
+                    }
+                    ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         if ui.add(theme::primary("Сохранить и выйти")).clicked() {
                             save_and_leave = true;
+                        }
+                        if ui.add(theme::danger_outline("Выйти без сохранения")).clicked() {
+                            discard_and_leave = true;
                         }
                         if ui.add(theme::action("Отмена")).clicked() {
                             cancel = true;
@@ -517,20 +538,37 @@ impl WorkspaceState {
             if save_and_leave {
                 match self.save_all() {
                     Ok(()) => {
+                        self.save_error = None;
                         self.back_pending = false;
-                        if self.close_pending {
-                            self.close_pending = false;
+                        self.close_pending = false;
+                        if closing {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         } else {
                             return WorkspaceAction::Back;
                         }
                     }
-                    Err(error) => self.error = Some(error),
+                    Err(error) => self.save_error = Some(error),
+                }
+            }
+            if discard_and_leave {
+                // Несохранённые правки отбрасываются: помечаем документы
+                // чистыми, чтобы окно не перехватило закрытие повторно.
+                for document in &mut self.documents {
+                    document.state.mark_clean();
+                }
+                self.save_error = None;
+                self.back_pending = false;
+                self.close_pending = false;
+                if closing {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                } else {
+                    return WorkspaceAction::Back;
                 }
             }
             if cancel {
                 self.back_pending = false;
                 self.close_pending = false;
+                self.save_error = None;
             }
         }
 
@@ -644,6 +682,23 @@ mod tests {
             };
             assert!(state.model().find_param("Kz").is_some());
         }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn save_all_reports_invalid_document() {
+        let root = temp_dir("invalid-save");
+        Folder::init(&root, "Ошибка", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.new_document(DocumentKind::Amino);
+        let DocumentState::Amino(state) = &mut workspace.documents[0].state else {
+            panic!("ожидался КРАС/БЦ");
+        };
+        state.set_title("");
+        assert!(workspace.documents[0].state.is_dirty());
+        let error = workspace.save_all().unwrap_err();
+        assert!(error.contains("Укажите название"), "{error}");
+        assert!(workspace.documents[0].state.is_dirty());
         let _ = std::fs::remove_dir_all(root);
     }
 

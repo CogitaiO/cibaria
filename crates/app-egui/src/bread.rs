@@ -1098,8 +1098,7 @@ impl BreadState {
                 if theme::choice(ui, choice_width, name, description, false).clicked() {
                     load_user = Some(index);
                 }
-                if ui
-                    .add(egui::Button::new(RichText::new("×").color(TEXT_FAINT)).frame(false))
+                if theme::remove_icon(ui)
                     .on_hover_text("Удалить рецептуру")
                     .clicked()
                 {
@@ -1125,10 +1124,11 @@ impl BreadState {
             }
         }
         ui.add_space(6.0);
-        if ui.add(theme::outline("Сохранить текущую")).clicked() {
+        if ui.add(theme::outline("Сохранить текущую").wide()).clicked() {
             self.save_user_recipe(recipes);
         }
-        if ui.add(theme::action("Новая")).clicked() {
+        ui.add_space(6.0);
+        if ui.add(theme::secondary("+ Новая").wide()).clicked() {
             self.new_recipe();
         }
 
