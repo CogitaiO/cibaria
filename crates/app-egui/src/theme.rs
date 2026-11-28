@@ -887,6 +887,69 @@ pub fn section_title(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).font(self::ui(16.0, 600)));
 }
 
+/// Заголовок сворачиваемой секции. Возвращает `Response`, но переключает
+/// `open` сам: так одинаково работают мышь, Enter и Space.
+pub fn collapsible_section(ui: &mut Ui, title: &str, open: &mut bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), *open, title)
+    });
+    let hover_t = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        response.hovered(),
+        crate::motion::duration(crate::motion::HOVER),
+    );
+    let fill = if response.is_pointer_button_down_on() {
+        PRESSED.resolve()
+    } else {
+        lerp_color(Color32::TRANSPARENT, HOVER.resolve(), hover_t * 0.7)
+    };
+    if fill.a() > 0 {
+        ui.painter().rect_filled(rect, RADIUS_SM, fill);
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.shrink(1.0),
+            RADIUS_SM,
+            Stroke::new(1.0, ACCENT.resolve()),
+            StrokeKind::Inside,
+        );
+    }
+    let chevron =
+        Rect::from_center_size(pos2(rect.right() - 10.0, rect.center().y), vec2(14.0, 14.0));
+    crate::icons::paint(
+        ui.painter(),
+        chevron,
+        if *open {
+            crate::icons::Icon::ChevronDown
+        } else {
+            crate::icons::Icon::ChevronRight
+        },
+        if response.hovered() {
+            TEXT_DIM.resolve()
+        } else {
+            TEXT_FAINT.resolve()
+        },
+    );
+    let title_rect = Rect::from_min_max(rect.min, pos2(rect.right() - 22.0, rect.bottom()));
+    paint_line(
+        ui.painter(),
+        title_rect,
+        title,
+        self::ui(16.0, 600),
+        TEXT,
+        Align2::LEFT_CENTER,
+    );
+    if response.clicked() {
+        *open = !*open;
+    }
+    response.on_hover_text(if *open {
+        "Свернуть раздел"
+    } else {
+        "Развернуть раздел"
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ButtonKind {
     Primary,

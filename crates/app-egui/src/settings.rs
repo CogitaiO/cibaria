@@ -23,6 +23,12 @@ pub struct Settings {
     /// Отключить декоративные переходы; спиннеры занятости остаются.
     #[serde(default)]
     pub reduce_motion: bool,
+    /// Примеры состава в КРАС/БЦ свёрнуты пользователем.
+    #[serde(default)]
+    pub amino_examples_collapsed: bool,
+    /// Примеры рецептур BreadCalc свёрнуты пользователем.
+    #[serde(default)]
+    pub bread_examples_collapsed: bool,
 }
 
 fn default_version() -> u32 {
@@ -39,6 +45,8 @@ impl Default for Settings {
             version: VERSION,
             theme: default_theme(),
             reduce_motion: false,
+            amino_examples_collapsed: false,
+            bread_examples_collapsed: false,
         }
     }
 }
@@ -70,6 +78,14 @@ pub fn save_theme(theme: Theme) {
 
 pub fn save_reduce_motion(reduce: bool) {
     update(|settings| settings.reduce_motion = reduce);
+}
+
+pub fn save_amino_examples_collapsed(collapsed: bool) {
+    update(|settings| settings.amino_examples_collapsed = collapsed);
+}
+
+pub fn save_bread_examples_collapsed(collapsed: bool) {
+    update(|settings| settings.bread_examples_collapsed = collapsed);
 }
 
 fn update(mut update: impl FnMut(&mut Settings)) {
@@ -146,6 +162,21 @@ mod tests {
         let restored = read_from(&path).unwrap();
         assert_eq!(restored.theme(), Theme::Black);
         assert!(!restored.reduce_motion);
+        assert!(!restored.amino_examples_collapsed);
+        assert!(!restored.bread_examples_collapsed);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn collapsed_examples_survive_write_and_read() {
+        let path = temp_path("examples");
+        let mut settings = Settings::default();
+        settings.amino_examples_collapsed = true;
+        settings.bread_examples_collapsed = true;
+        write_to(&path, &settings).unwrap();
+        let restored = read_from(&path).unwrap();
+        assert!(restored.amino_examples_collapsed);
+        assert!(restored.bread_examples_collapsed);
         let _ = fs::remove_file(path);
     }
 }

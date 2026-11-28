@@ -55,6 +55,7 @@ pub struct AminoState {
     scores_view: ScoresView,
     radar_selected: Option<usize>,
     radar_hover: Option<usize>,
+    examples_open: bool,
     save_task: Option<FileTask<PathBuf>>,
     dirty: bool,
     glow_at: Option<Instant>,
@@ -78,6 +79,7 @@ impl AminoState {
             scores_view: ScoresView::Table,
             radar_selected: None,
             radar_hover: None,
+            examples_open: !crate::settings::load().amino_examples_collapsed,
             save_task: None,
             dirty: true,
             glow_at: None,
@@ -416,20 +418,27 @@ impl AminoState {
         theme::faint(ui, "Аминокислотный скор и биологическая ценность белка");
         ui.add_space(16.0);
 
-        theme::section_title(ui, "Примеры состава");
+        let examples_were_open = self.examples_open;
+        theme::collapsible_section(ui, "Примеры состава", &mut self.examples_open);
+        if self.examples_open != examples_were_open {
+            crate::settings::save_amino_examples_collapsed(!self.examples_open);
+        }
         ui.add_space(4.0);
         let mut load_preset = None;
-        let preset_rows: Vec<(String, String)> = self
-            .presets
-            .iter()
-            .map(|preset| (preset.name.to_string(), preset.note.to_string()))
-            .collect();
-        for (index, (name, note)) in preset_rows.iter().enumerate() {
-            let width = ui.available_width();
-            if theme::choice(ui, width, name, note, self.active_preset == Some(index)).clicked() {
-                load_preset = Some(index);
+        if self.examples_open {
+            let preset_rows: Vec<(String, String)> = self
+                .presets
+                .iter()
+                .map(|preset| (preset.name.to_string(), preset.note.to_string()))
+                .collect();
+            for (index, (name, note)) in preset_rows.iter().enumerate() {
+                let width = ui.available_width();
+                if theme::choice(ui, width, name, note, self.active_preset == Some(index)).clicked()
+                {
+                    load_preset = Some(index);
+                }
+                ui.add_space(2.0);
             }
-            ui.add_space(2.0);
         }
         if let Some(index) = load_preset {
             self.load_preset(index);
@@ -492,12 +501,12 @@ impl AminoState {
         if self.history.is_empty() {
             theme::faint(ui, "последние расчёты появятся здесь");
         }
-        let mut restore = if self.history.is_empty() {
-            None
-        } else {
+        let mut restore = if self.history.len() >= 2 {
             history_sparkline(ui, &self.history)
+        } else {
+            None
         };
-        if !self.history.is_empty() {
+        if self.history.len() >= 2 {
             ui.add_space(6.0);
         }
         let rows: Vec<(String, String)> = self

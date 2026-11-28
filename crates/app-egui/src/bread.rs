@@ -338,6 +338,7 @@ pub struct BreadState {
     open_model_task: Option<FileTask<Model>>,
     dirty: bool,
     model_revision: u64,
+    examples_open: bool,
     pending_delete: Option<usize>,
     delete_opened_at: Instant,
 }
@@ -379,6 +380,7 @@ impl BreadState {
             open_model_task: None,
             dirty: true,
             model_revision: 0,
+            examples_open: !crate::settings::load().bread_examples_collapsed,
             pending_delete: None,
             delete_opened_at: Instant::now(),
         };
@@ -1240,21 +1242,28 @@ impl BreadState {
         theme::faint(ui, "расчёт выхода изделия");
         ui.add_space(16.0);
 
-        theme::section_title(ui, "Примеры рецептур");
+        let examples_were_open = self.examples_open;
+        theme::collapsible_section(ui, "Примеры рецептур", &mut self.examples_open);
+        if self.examples_open != examples_were_open {
+            crate::settings::save_bread_examples_collapsed(!self.examples_open);
+        }
         ui.add_space(4.0);
         let mut load_preset = None;
-        let rows: Vec<(String, String)> = self
-            .presets
-            .iter()
-            .map(|preset| (preset.name.to_string(), preset.desc.to_string()))
-            .collect();
-        for (index, (name, description)) in rows.iter().enumerate() {
-            let width = ui.available_width();
-            if theme::choice(ui, width, name, description, self.preset_idx == Some(index)).clicked()
-            {
-                load_preset = Some(index);
+        if self.examples_open {
+            let rows: Vec<(String, String)> = self
+                .presets
+                .iter()
+                .map(|preset| (preset.name.to_string(), preset.desc.to_string()))
+                .collect();
+            for (index, (name, description)) in rows.iter().enumerate() {
+                let width = ui.available_width();
+                if theme::choice(ui, width, name, description, self.preset_idx == Some(index))
+                    .clicked()
+                {
+                    load_preset = Some(index);
+                }
+                ui.add_space(2.0);
             }
-            ui.add_space(2.0);
         }
         if let Some(index) = load_preset {
             self.load_preset(index);

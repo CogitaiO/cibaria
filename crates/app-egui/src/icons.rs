@@ -18,6 +18,8 @@ pub enum Icon {
     Trash,
     Close,
     ChevronRight,
+    ChevronDown,
+    Pencil,
     Search,
     Molecule,
     Wheat,
@@ -114,6 +116,19 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             segment((11.8, 4.2), (4.2, 11.8));
         }
         Icon::ChevronRight => line(&[(6.0, 3.5), (10.5, 8.0), (6.0, 12.5)]),
+        Icon::ChevronDown => line(&[(3.5, 6.0), (8.0, 10.5), (12.5, 6.0)]),
+        Icon::Pencil => {
+            line(&[
+                (3.0, 12.9),
+                (3.7, 9.6),
+                (10.8, 2.5),
+                (13.5, 5.2),
+                (6.4, 12.3),
+                (3.0, 12.9),
+            ]);
+            segment((9.6, 3.7), (12.3, 6.4));
+            segment((3.7, 9.6), (6.4, 12.3));
+        }
         Icon::Search => {
             circle(7.0, 7.0, 4.2);
             segment((10.1, 10.1), (13.4, 13.4));

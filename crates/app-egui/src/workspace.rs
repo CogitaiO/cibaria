@@ -93,6 +93,11 @@ pub struct WorkspaceState {
     tab_close: Option<TabClose>,
     open_modal: bool,
     open_modal_at: Instant,
+    rename_pending: bool,
+    rename_opened_at: Instant,
+    rename_name: String,
+    rename_focus: bool,
+    rename_error: Option<String>,
 }
 
 impl WorkspaceState {
@@ -133,6 +138,11 @@ impl WorkspaceState {
             tab_close: None,
             open_modal: false,
             open_modal_at: Instant::now(),
+            rename_pending: false,
+            rename_opened_at: Instant::now(),
+            rename_name: String::new(),
+            rename_focus: false,
+            rename_error: None,
         })
     }
 
@@ -488,8 +498,11 @@ impl WorkspaceState {
             self.exit_opened_at = Instant::now();
         }
 
-        let modal_open =
-            self.back_pending || self.close_pending || self.tab_close.is_some() || self.open_modal;
+        let modal_open = self.back_pending
+            || self.close_pending
+            || self.tab_close.is_some()
+            || self.open_modal
+            || self.rename_pending;
         let (save, save_report, enter) = ctx.input(|input| {
             (
                 input.modifiers.command && input.key_pressed(egui::Key::S),
@@ -554,6 +567,20 @@ impl WorkspaceState {
                         .truncate(),
                     )
                     .on_hover_text(self.folder.root.display().to_string());
+                    if ui
+                        .add(
+                            icons::IconButton::new(Icon::Pencil, "Переименовать рабочую папку")
+                                .bare()
+                                .size(14.0),
+                        )
+                        .clicked()
+                    {
+                        self.rename_name = self.folder.manifest.name.clone();
+                        self.rename_error = None;
+                        self.rename_focus = true;
+                        self.rename_opened_at = Instant::now();
+                        self.rename_pending = true;
+                    }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         theme::theme_menu(ui);
@@ -774,6 +801,9 @@ impl WorkspaceState {
         }
         if self.open_modal {
             self.open_modal_ui(ctx);
+        }
+        if self.rename_pending {
+            self.rename_ui(ctx);
         }
         WorkspaceAction::None
     }
@@ -1004,6 +1034,107 @@ impl WorkspaceState {
         None
     }
 
+    fn rename_folder(&mut self, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Название рабочей папки не может быть пустым".into());
+        }
+        if name == self.folder.manifest.name {
+            return Ok(());
+        }
+        let previous = std::mem::replace(&mut self.folder.manifest.name, name.to_string());
+        self.folder.manifest.updated_at = now_secs();
+        if let Err(error) = self.folder.save_manifest() {
+            self.folder.manifest.name = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn apply_rename(&mut self, ctx: &egui::Context) {
+        let name = self.rename_name.clone();
+        let changed = name.trim() != self.folder.manifest.name;
+        match self.rename_folder(&name) {
+            Ok(()) => {
+                if changed {
+                    let mut recent = crate::recent::RecentWorkspaces::load();
+                    recent.touch(
+                        &self.folder.root,
+                        &self.folder.manifest.name,
+                        self.documents.len(),
+                    );
+                    crate::toast::success(ctx, "Рабочая папка переименована");
+                }
+                self.rename_pending = false;
+                self.rename_focus = false;
+                self.rename_error = None;
+                ctx.request_repaint();
+            }
+            Err(error) => self.rename_error = Some(error),
+        }
+    }
+
+    fn rename_ui(&mut self, ctx: &egui::Context) {
+        let progress = theme::overlay_progress(self.rename_opened_at);
+        if progress < 1.0 {
+            ctx.request_repaint();
+        }
+        let mut save = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::unique("rename-folder-modal"))
+            .frame(theme::modal_frame())
+            .backdrop_color(Color32::from_black_alpha(150))
+            .show(ctx, |ui| {
+                ui.set_width(470.0);
+                ui.set_opacity(progress);
+                ui.add_space((1.0 - progress) * 8.0);
+                ui.label(RichText::new("Название рабочей папки").font(theme::display(24.0)));
+                ui.add_space(6.0);
+                theme::faint(
+                    ui,
+                    "Меняется название в манифесте. Каталог на диске остаётся прежним.",
+                );
+                ui.add_space(10.0);
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.rename_name)
+                        .id(egui::Id::unique("rename-folder-input"))
+                        .hint_text("Например, Лаборатория 16")
+                        .desired_width(f32::INFINITY),
+                );
+                if self.rename_focus {
+                    response.request_focus();
+                    self.rename_focus = false;
+                }
+                if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    save = true;
+                }
+                if let Some(error) = &self.rename_error {
+                    ui.add_space(8.0);
+                    theme::error_banner(ui, error);
+                }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if ui.add(theme::primary("Сохранить")).clicked() {
+                        save = true;
+                    }
+                    if ui.add(theme::action("Отмена")).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if modal.should_close() {
+            cancel = true;
+        }
+        if save {
+            self.apply_rename(ctx);
+        }
+        if cancel {
+            self.rename_pending = false;
+            self.rename_focus = false;
+            self.rename_error = None;
+        }
+    }
+
     fn open_modal_ui(&mut self, ctx: &egui::Context) {
         let entries = self.closed_entries();
         if entries.is_empty() {
@@ -1188,6 +1319,23 @@ mod tests {
             std::env::temp_dir().join(format!("cibaria-workspace-ui-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         root
+    }
+
+    #[test]
+    fn rename_folder_updates_manifest_and_reopens() {
+        let root = temp_dir("rename");
+        Folder::init(&root, "Старое имя", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.rename_folder("  Новое имя  ").unwrap();
+        assert_eq!(workspace.folder.manifest.name, "Новое имя");
+
+        let reopened = WorkspaceState::open(&root).unwrap();
+        assert_eq!(reopened.folder.manifest.name, "Новое имя");
+        assert_eq!(reopened.folder.root, root);
+
+        assert!(workspace.rename_folder("   ").is_err());
+        assert_eq!(workspace.folder.manifest.name, "Новое имя");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
