@@ -10,7 +10,7 @@ use crate::model::{AcEntry, AminoAcid, CalcError, CalcResult, Input, ALL_AC};
 /// Формула (10): `КРАС = Σ (AC_i − AC_min) / n`, n = 8.
 /// Формула (11): `БЦ = 100 − КРАС`.
 pub fn calculate(input: &Input) -> Result<CalcResult, CalcError> {
-    if !(input.protein_per_100g > 0.0) {
+    if input.protein_per_100g.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
         return Err(CalcError::ProteinMustBePositive);
     }
     for (acid, a_ni) in ALL_AC.iter().zip(&input.amounts_mg_per_100g) {

@@ -473,7 +473,7 @@ impl Parser {
                 });
             }
         }
-        let ok = args.len() >= min && max.map_or(true, |m| args.len() <= m);
+        let ok = args.len() >= min && max.is_none_or(|m| args.len() <= m);
         if !ok {
             return Err(SyntaxError {
                 pos: name.start,

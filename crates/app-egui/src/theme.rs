@@ -1,6 +1,9 @@
 //! Токены Soft Dark (PhotoCraft) и кадры egui.
 
-use eframe::egui::{self, Color32, Frame, Margin, Stroke};
+use eframe::egui::{
+    self, pos2, vec2, Align2, Button, Color32, FontId, Frame, Margin, Painter, Rect, Response,
+    RichText, Sense, Stroke, StrokeKind, Ui,
+};
 
 pub const CANVAS: Color32 = Color32::from_rgb(0x28, 0x28, 0x30);
 pub const DOCK: Color32 = Color32::from_rgb(0x2F, 0x2F, 0x38);
@@ -18,11 +21,11 @@ pub const TEXT_FAINT: Color32 = Color32::from_rgb(0xBE, 0xBE, 0xCE);
 pub const ACCENT: Color32 = Color32::from_rgb(0x8A, 0x9A, 0xE8);
 pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0xBE, 0xC8, 0xFC);
 pub const PRIMARY_BG: Color32 = Color32::from_rgb(0x56, 0x68, 0xC4);
-pub const PRIMARY_HOVER: Color32 = Color32::from_rgb(0x62, 0x74, 0xD0);
-pub const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0x4C, 0x5E, 0xBB);
 pub const PRIMARY_TEXT: Color32 = Color32::WHITE;
 pub const DANGER: Color32 = Color32::from_rgb(0xFA, 0xA0, 0xAC);
 pub const WARNING: Color32 = Color32::from_rgb(0xF0, 0xC8, 0x82);
+pub const DANGER_BG: Color32 = Color32::from_rgb(0x3D, 0x29, 0x33);
+pub const WARNING_BG: Color32 = Color32::from_rgb(0x3F, 0x37, 0x32);
 
 pub const RADIUS_SM: u8 = 7;
 pub const RADIUS: u8 = 10;
@@ -40,6 +43,8 @@ pub fn install(ctx: &egui::Context) {
         v.text_edit_bg_color = Some(FIELD);
         v.faint_bg_color = DOCK;
         v.window_stroke = Stroke::new(1.0, CARD_BORDER);
+        v.error_fg_color = DANGER;
+        v.warn_fg_color = WARNING;
         v.selection.bg_fill = ACCENT.linear_multiply(0.35);
         v.selection.stroke = Stroke::new(1.0, ACCENT_TEXT);
 
@@ -63,30 +68,26 @@ pub fn install(ctx: &egui::Context) {
         v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT_TEXT);
 
         v.override_text_color = Some(TEXT);
-        style.spacing.item_spacing = egui::vec2(10.0, 8.0);
-        style.spacing.button_padding = egui::vec2(14.0, 8.0);
+        v.weak_text_color = Some(TEXT_FAINT);
+        style.spacing.item_spacing = vec2(10.0, 8.0);
+        style.spacing.button_padding = vec2(14.0, 8.0);
         style.spacing.interact_size.y = 32.0;
+        style.spacing.scroll.bar_width = 9.0;
+        style.spacing.scroll.floating = false;
+        style.spacing.scroll.foreground_color = false;
     });
-}
-
-fn margin(n: i8) -> Margin {
-    Margin::same(n)
-}
-
-pub fn canvas_frame() -> Frame {
-    Frame::NONE.fill(CANVAS)
 }
 
 pub fn chrome_frame() -> Frame {
     Frame::NONE
         .fill(CHROME)
-        .inner_margin(margin(12))
+        .inner_margin(Margin::symmetric(16, 6))
 }
 
 pub fn panel_frame() -> Frame {
     Frame::NONE
         .fill(DOCK)
-        .inner_margin(margin(16))
+        .inner_margin(16)
         .stroke(Stroke::new(1.0, CARD_BORDER))
 }
 
@@ -94,12 +95,113 @@ pub fn card_frame() -> Frame {
     Frame::NONE
         .fill(CARD)
         .stroke(Stroke::new(1.0, CARD_BORDER))
-        .corner_radius(RADIUS_LG as u8)
-        .inner_margin(margin(20))
+        .corner_radius(RADIUS_LG)
+        .inner_margin(20)
 }
 
-pub fn faint(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.label(egui::RichText::new(text).size(12.0).color(TEXT_FAINT));
+pub fn faint(ui: &mut Ui, text: impl Into<String>) {
+    ui.label(RichText::new(text).size(12.0).color(TEXT_FAINT));
+}
+
+pub fn section_title(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).size(16.0).strong());
+}
+
+pub fn primary(text: &str) -> Button<'_> {
+    Button::new(RichText::new(text).color(PRIMARY_TEXT).strong())
+        .fill(PRIMARY_BG)
+        .corner_radius(RADIUS)
+        .min_size(vec2(0.0, 34.0))
+}
+
+pub fn outline(text: &str) -> Button<'_> {
+    Button::new(RichText::new(text).color(ACCENT_TEXT))
+        .fill(CARD)
+        .stroke(Stroke::new(1.0, ACCENT))
+        .corner_radius(RADIUS)
+        .min_size(vec2(0.0, 34.0))
+}
+
+pub fn action(text: &str) -> Button<'_> {
+    Button::new(RichText::new(text).color(TEXT_DIM))
+        .frame(false)
+        .min_size(vec2(0.0, 34.0))
+}
+
+/// Одна кнопка на всю плитку; текст не регистрирует отдельные области ввода.
+pub fn choice(ui: &mut Ui, width: f32, title: &str, subtitle: &str, selected: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 44.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, title)
+    });
+    let fill = if response.is_pointer_button_down_on() {
+        PRESSED
+    } else if response.hovered() {
+        HOVER
+    } else if selected {
+        CARD
+    } else {
+        Color32::TRANSPARENT
+    };
+    let stroke = if response.has_focus() || selected {
+        Stroke::new(1.0, ACCENT)
+    } else {
+        Stroke::NONE
+    };
+    ui.painter().rect(rect, RADIUS_SM, fill, stroke, StrokeKind::Inside);
+
+    let inner = rect.shrink2(vec2(10.0, 5.0));
+    let title_rect = Rect::from_min_max(inner.min, pos2(inner.right(), inner.top() + 17.0));
+    let subtitle_rect = Rect::from_min_max(pos2(inner.left(), inner.top() + 17.0), inner.max);
+    let title_elided = paint_line(
+        ui.painter(), title_rect, title, FontId::proportional(13.5),
+        if selected { ACCENT_TEXT } else { TEXT }, Align2::LEFT_CENTER,
+    );
+    let subtitle_elided = paint_line(
+        ui.painter(), subtitle_rect, subtitle, FontId::proportional(11.5),
+        TEXT_FAINT, Align2::LEFT_CENTER,
+    );
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if title_elided || subtitle_elided {
+        response.on_hover_text(format!("{title}\n{subtitle}"))
+    } else {
+        response
+    }
+}
+
+pub fn paint_line(
+    painter: &Painter,
+    rect: Rect,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    align: Align2,
+) -> bool {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap.max_width = rect.width();
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = painter.layout_job(job);
+    let position = align.anchor_size(align.pos_in_rect(&rect), galley.size()).min;
+    let elided = galley.elided;
+    painter.with_clip_rect(rect).galley(position, galley, color);
+    elided
+}
+
+pub fn metric(ui: &mut Ui, title: &str, value: &str, unit: &str, detail: &str) {
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(title).size(13.0).color(TEXT_DIM));
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::Label::new(RichText::new(value).size(32.0).monospace().color(ACCENT_TEXT))
+                    .truncate(),
+            )
+            .on_hover_text(value);
+            ui.label(RichText::new(unit).color(TEXT_FAINT));
+        });
+        faint(ui, detail);
+    });
 }
 
 /// Одна цифра после запятой (как в учебном примере: 50,9).
@@ -107,13 +209,9 @@ pub fn fmt1(v: f64) -> String {
     format!("{v:.1}").replace('.', ",")
 }
 
-/// Пресеты: 20,5 / 1010 (без «.0» у целых).
+/// Запись для редактирования и восстановления черновика, без округления.
 pub fn fmt_num(v: f64) -> String {
-    if v.fract() == 0.0 {
-        format!("{v:.0}")
-    } else {
-        fmt1(v)
-    }
+    v.to_string().replace('.', ",")
 }
 
 /// Разбор ввода: принимаются и точка, и запятая как десятичный разделитель.
@@ -123,46 +221,6 @@ pub fn parse_num(s: &str) -> Option<f64> {
         return None;
     }
     t.parse::<f64>().ok().filter(|v| v.is_finite())
-}
-
-/// Метка времени «20261128_041233» для имени файла отчёта (UTC).
-pub fn timestamp() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let (days, sod) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    let (y, m, d) = civil_from_days(days);
-    format!(
-        "{y:04}{m:02}{d:02}_{:02}{:02}{:02}",
-        sod / 3600,
-        sod % 3600 / 60,
-        sod % 60
-    )
-}
-
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
-
-pub fn section_title(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .size(11.0)
-            .color(TEXT_FAINT)
-            .strong(),
-    );
 }
 
 #[cfg(test)]
@@ -186,6 +244,19 @@ mod tests {
         let (l1, l2) = (lum(a), lum(b));
         let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
         (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn text_holds_contrast_on_surfaces() {
+        for surface in [CANVAS, DOCK, CHROME, CARD, FIELD, HOVER, PRESSED] {
+            for text in [TEXT, TEXT_DIM, TEXT_FAINT] {
+                assert!(contrast(text, surface) >= 4.5);
+            }
+        }
+        assert!(contrast(ACCENT_TEXT, CARD) >= 4.5);
+        assert!(contrast(PRIMARY_TEXT, PRIMARY_BG) >= 4.5);
+        assert!(contrast(DANGER, DANGER_BG) >= 4.5);
+        assert!(contrast(WARNING, WARNING_BG) >= 4.5);
     }
 
     #[test]

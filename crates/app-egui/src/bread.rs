@@ -1,0 +1,1132 @@
+//! Экран BreadCalc: рецептура, параметры, группы и пошаговый расчёт.
+//!
+//! Ядро (`bread_core`) перенесено из Go-версии и сверено побайтово; этот
+//! модуль отвечает только за черновик, действия и отрисовку.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use bread_core::recipe::DOCUMENT_VERSION;
+use bread_core::{
+    aggregates, default_model, format_number, plain_report, presets, printable_html, CalcResult,
+    Document, Ingredient, Inputs, Model, Param, Preset,
+};
+use eframe::egui::{
+    self, vec2, Align2, FontId, Label, RichText, Stroke, TextEdit, Ui,
+};
+use eframe::egui::scroll_area::ScrollBarVisibility;
+
+use crate::files::{FileTask, Format};
+use crate::theme::{
+    self, ACCENT, ACCENT_TEXT, CARD, CARD_BORDER, DANGER, FIELD_BORDER, RADIUS, RADIUS_SM, TEXT,
+    TEXT_DIM, TEXT_FAINT,
+};
+
+const ROW_GAP: f32 = 10.0;
+const COL_INDEX: f32 = 22.0;
+const COL_MASS: f32 = 96.0;
+const COL_MOISTURE: f32 = 84.0;
+const COL_REMOVE: f32 = 30.0;
+
+struct Row {
+    name: String,
+    mass: String,
+    moisture: String,
+}
+
+impl Row {
+    fn from_ingredient(ingredient: &Ingredient) -> Self {
+        Self {
+            name: ingredient.name.clone(),
+            mass: theme::fmt_num(ingredient.mass),
+            moisture: theme::fmt_num(ingredient.moisture),
+        }
+    }
+
+    fn empty() -> Self {
+        Self { name: String::new(), mass: String::new(), moisture: String::new() }
+    }
+}
+
+struct DraftParam {
+    param: Param,
+    value: String,
+}
+
+struct Outcome {
+    result: CalcResult,
+    report: String,
+}
+
+pub struct BreadState {
+    presets: Vec<Preset>,
+    model: Model,
+    preset_idx: Option<usize>,
+    name: String,
+    rows: Vec<Row>,
+    params: Vec<DraftParam>,
+    groups: Vec<(String, bool)>,
+    outcome: Option<Outcome>,
+    error: Option<String>,
+    row_errors: Vec<(usize, u8)>,
+    param_errors: Vec<usize>,
+    status: Option<String>,
+    status_at: Option<Instant>,
+    save_txt: Option<FileTask<PathBuf>>,
+    save_html: Option<FileTask<PathBuf>>,
+    save_json: Option<FileTask<PathBuf>>,
+    open_json: Option<FileTask<Document>>,
+}
+
+impl BreadState {
+    pub fn new() -> Self {
+        let model = default_model();
+        let params = model
+            .params
+            .iter()
+            .map(|param| DraftParam { value: theme::fmt_num(param.value), param: param.clone() })
+            .collect();
+        let groups = model.groups().into_iter().map(|group| (group, false)).collect();
+        let mut this = Self {
+            presets: presets(),
+            model,
+            preset_idx: None,
+            name: String::new(),
+            rows: Vec::new(),
+            params,
+            groups,
+            outcome: None,
+            error: None,
+            row_errors: Vec::new(),
+            param_errors: Vec::new(),
+            status: None,
+            status_at: None,
+            save_txt: None,
+            save_html: None,
+            save_json: None,
+            open_json: None,
+        };
+        this.load_preset(0);
+        this
+    }
+
+    // ── данные ────────────────────────────────────────────────────────────
+
+    fn load_preset(&mut self, index: usize) {
+        let preset = self.presets[index].clone();
+        self.preset_idx = Some(index);
+        self.name = preset.name.to_string();
+        self.rows = preset.recipe.iter().map(Row::from_ingredient).collect();
+        for field in &mut self.params {
+            let value = preset
+                .overrides
+                .get(&field.param.id)
+                .copied()
+                .unwrap_or(field.param.value);
+            field.value = theme::fmt_num(value);
+        }
+        self.groups = self
+            .model
+            .groups()
+            .into_iter()
+            .map(|group| {
+                let enabled = preset.groups.get(&group).copied().unwrap_or(false);
+                (group, enabled)
+            })
+            .collect();
+        self.recalc();
+    }
+
+    fn reset_defaults(&mut self) {
+        for field in &mut self.params {
+            field.value = theme::fmt_num(field.param.value);
+        }
+        self.recalc();
+    }
+
+    fn build_draft(&mut self) -> Option<(Vec<Ingredient>, Inputs)> {
+        self.row_errors.clear();
+        self.param_errors.clear();
+
+        if self.rows.is_empty() {
+            self.error = Some("Рецептура пуста — добавьте хотя бы один вид сырья".into());
+            return None;
+        }
+
+        let mut items = Vec::with_capacity(self.rows.len());
+        for (index, row) in self.rows.iter().enumerate() {
+            if row.name.trim().is_empty() {
+                self.row_errors.push((index, 0));
+            }
+            let Some(mass) = theme::parse_num(&row.mass) else {
+                self.row_errors.push((index, 1));
+                continue;
+            };
+            if mass < 0.0 {
+                self.row_errors.push((index, 1));
+            }
+            let Some(moisture) = theme::parse_num(&row.moisture) else {
+                self.row_errors.push((index, 2));
+                continue;
+            };
+            if !(0.0..=100.0).contains(&moisture) {
+                self.row_errors.push((index, 2));
+            }
+            items.push(Ingredient {
+                name: row.name.trim().to_string(),
+                mass,
+                moisture,
+            });
+        }
+
+        let mut values = std::collections::HashMap::new();
+        for (index, field) in self.params.iter().enumerate() {
+            match theme::parse_num(&field.value) {
+                Some(value) if value.is_finite() => {
+                    values.insert(field.param.id.clone(), value);
+                }
+                _ => self.param_errors.push(index),
+            }
+        }
+
+        if !self.row_errors.is_empty() || !self.param_errors.is_empty() {
+            self.error = Some("Проверьте подсвеченные поля".into());
+            return None;
+        }
+
+        let (mc, sum_mw) = aggregates(&items);
+        if mc <= 0.0 {
+            self.error = Some("Суммарная масса сырья должна быть больше нуля".into());
+            return None;
+        }
+
+        let groups = self.groups.iter().cloned().collect();
+        Some((
+            items,
+            Inputs { mc, sum_mw, cnt: self.rows.len(), params: values, groups },
+        ))
+    }
+
+    fn recalc(&mut self) {
+        self.error = None;
+        let Some((items, inputs)) = self.build_draft() else {
+            self.outcome = None;
+            return;
+        };
+
+        let problems = self.model.validate();
+        if !problems.is_empty() {
+            let mut message = String::from("В модели есть ошибки:");
+            for problem in problems.iter().take(4) {
+                message.push_str(&format!("\n• {problem}"));
+            }
+            if problems.len() > 4 {
+                message.push_str(&format!("\n… и ещё {}", problems.len() - 4));
+            }
+            self.error = Some(message);
+            self.outcome = None;
+            return;
+        }
+
+        match self.model.calculate(&inputs) {
+            Ok(result) => {
+                let name = if self.name.trim().is_empty() {
+                    "Новая рецептура"
+                } else {
+                    self.name.trim()
+                };
+                let report = plain_report(name, &items, &self.model, &inputs, &result);
+                self.outcome = Some(Outcome { result, report });
+            }
+            Err(error) => {
+                self.error = Some(error);
+                self.outcome = None;
+            }
+        }
+    }
+
+    // ── документ ──────────────────────────────────────────────────────────
+
+    fn build_document(&mut self) -> Option<Document> {
+        let (items, inputs) = self.build_draft()?;
+        let name = if self.name.trim().is_empty() {
+            "Новая рецептура".to_string()
+        } else {
+            self.name.trim().to_string()
+        };
+        Some(Document {
+            version: DOCUMENT_VERSION,
+            name,
+            ingredients: items,
+            parameters: inputs.params,
+            groups: inputs.groups,
+        })
+    }
+
+    fn apply_document(&mut self, document: Document) -> Result<(), String> {
+        document.validate()?;
+        if document.parameters.len() != self.model.params.len()
+            || document.groups.len() != self.model.groups().len()
+        {
+            return Err(
+                "параметры или группы рецептуры не совпадают с текущей моделью формул".into(),
+            );
+        }
+        for param in &self.model.params {
+            if !document.parameters.contains_key(&param.id) {
+                return Err(format!(
+                    "в рецептуре отсутствует параметр текущей модели «{}»",
+                    param.id
+                ));
+            }
+        }
+        for group in self.model.groups() {
+            if !document.groups.contains_key(&group) {
+                return Err(format!(
+                    "в рецептуре отсутствует группа текущей модели «{group}»"
+                ));
+            }
+        }
+
+        self.preset_idx = None;
+        self.name = document.name;
+        self.rows = document.ingredients.iter().map(Row::from_ingredient).collect();
+        for field in &mut self.params {
+            let value = document.parameters[&field.param.id];
+            field.value = theme::fmt_num(value);
+        }
+        self.groups = self
+            .model
+            .groups()
+            .into_iter()
+            .map(|group| {
+                let enabled = document.groups.get(&group).copied().unwrap_or(false);
+                (group, enabled)
+            })
+            .collect();
+        self.recalc();
+        Ok(())
+    }
+
+    fn document_for_save(&mut self) -> Result<Vec<u8>, String> {
+        let document = self.build_document().ok_or_else(|| {
+            self.error
+                .clone()
+                .unwrap_or_else(|| "Исправьте поля перед сохранением".into())
+        })?;
+        let mut buffer = Vec::new();
+        document.write(&mut buffer)?;
+        Ok(buffer)
+    }
+
+    // ── действия ──────────────────────────────────────────────────────────
+
+    pub fn status(&self) -> Option<&str> {
+        self.status.as_deref()
+    }
+
+    fn flash(&mut self, text: impl Into<String>) {
+        self.status = Some(text.into());
+        self.status_at = Some(Instant::now());
+    }
+
+    pub fn recalc_from_ui(&mut self) {
+        self.recalc();
+    }
+
+    fn copy_report(&mut self, ctx: &egui::Context) {
+        let Some(outcome) = &self.outcome else {
+            self.error = Some("Сначала выполните расчёт".into());
+            return;
+        };
+        ctx.copy_text(outcome.report.clone());
+        self.flash("Отчёт скопирован в буфер обмена");
+    }
+
+    pub fn save_txt(&mut self, ctx: &egui::Context) {
+        let Some(report) = self.outcome.as_ref().map(|o| o.report.clone()) else {
+            self.error = Some("Сначала выполните расчёт".into());
+            return;
+        };
+        if self.save_txt.is_some() {
+            return;
+        }
+        match FileTask::spawn(ctx, move || Format::Text.save("raschet", report)) {
+            Ok(task) => self.save_txt = Some(task),
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn save_html(&mut self, ctx: &egui::Context) {
+        let Some(report) = self.outcome.as_ref().map(|o| o.report.clone()) else {
+            self.error = Some("Сначала выполните расчёт".into());
+            return;
+        };
+        if self.save_html.is_some() {
+            return;
+        }
+        let html = printable_html(&report);
+        match FileTask::spawn(ctx, move || Format::Html.save("raschet", html)) {
+            Ok(task) => self.save_html = Some(task),
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn save_json(&mut self, ctx: &egui::Context) {
+        if self.save_json.is_some() {
+            return;
+        }
+        match self.document_for_save() {
+            Ok(bytes) => match FileTask::spawn(ctx, move || Format::Json.save("receptura", bytes)) {
+                Ok(task) => self.save_json = Some(task),
+                Err(error) => self.error = Some(error),
+            },
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    pub fn open_recipe(&mut self, ctx: &egui::Context) {
+        self.open_json(ctx);
+    }
+
+    fn open_json(&mut self, ctx: &egui::Context) {
+        if self.open_json.is_some() {
+            return;
+        }
+        let task = FileTask::spawn(ctx, || {
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Рецептура", &["json"])
+                .pick_file()
+            else {
+                return Ok(None);
+            };
+            let file = std::fs::File::open(&path).map_err(|error| {
+                format!("Не удалось открыть «{}»: {error}", path.display())
+            })?;
+            Document::read(file).map(Some)
+        });
+        match task {
+            Ok(task) => self.open_json = Some(task),
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn poll_tasks(&mut self) {
+        match FileTask::take_finished(&mut self.save_txt) {
+            Some(Ok(Some(path))) => self.flash(format!("Отчёт сохранён: {}", path.display())),
+            Some(Ok(None)) => self.flash("Сохранение отменено"),
+            Some(Err(error)) => self.error = Some(error),
+            None => {}
+        }
+        match FileTask::take_finished(&mut self.save_html) {
+            Some(Ok(Some(path))) => self.flash(format!("HTML сохранён: {}", path.display())),
+            Some(Ok(None)) => self.flash("Сохранение отменено"),
+            Some(Err(error)) => self.error = Some(error),
+            None => {}
+        }
+        match FileTask::take_finished(&mut self.save_json) {
+            Some(Ok(Some(path))) => {
+                self.flash(format!("Рецептура сохранена: {}", path.display()))
+            }
+            Some(Ok(None)) => self.flash("Сохранение отменено"),
+            Some(Err(error)) => self.error = Some(error),
+            None => {}
+        }
+        match FileTask::take_finished(&mut self.open_json) {
+            Some(Ok(Some(document))) => match self.apply_document(document) {
+                Ok(()) => self.flash("Рецептура открыта"),
+                Err(error) => self.error = Some(error),
+            },
+            Some(Ok(None)) => {}
+            Some(Err(error)) => self.error = Some(error),
+            None => {}
+        }
+    }
+
+    // ── отрисовка ─────────────────────────────────────────────────────────
+
+    pub fn ui(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        self.poll_tasks();
+        if let Some(at) = self.status_at {
+            if at.elapsed() > Duration::from_secs(5) {
+                self.status = None;
+                self.status_at = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(500));
+            }
+        }
+
+        egui::Panel::left("bread-sidebar")
+            .exact_size(240.0)
+            .resizable(false)
+            .frame(theme::panel_frame())
+            .show(ui, |ui| self.sidebar(ui));
+
+        egui::Frame::NONE
+            .fill(theme::CANVAS)
+            .inner_margin(20)
+            .show(ui, |ui| {
+                self.header(ui, ctx);
+                let wide = ui.available_width() >= 980.0;
+                let mut changed = false;
+                if wide {
+                    let left_width = ((ui.available_width() - 16.0) * 0.58).max(520.0);
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(left_width);
+                            egui::ScrollArea::vertical()
+                                .id_salt("bread-left-scroll")
+                                .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    changed |= self.recipe_card(ui, ctx);
+                                    ui.add_space(12.0);
+                                    changed |= self.params_card(ui);
+                                });
+                        });
+                        ui.add_space(16.0);
+                        ui.vertical(|ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("bread-right-scroll")
+                                .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| self.results(ui));
+                        });
+                    });
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("bread-main-scroll")
+                        .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            changed |= self.recipe_card(ui, ctx);
+                            ui.add_space(12.0);
+                            changed |= self.params_card(ui);
+                            ui.add_space(12.0);
+                            self.results(ui);
+                        });
+                }
+                if changed {
+                    self.recalc();
+                }
+            });
+    }
+
+    fn sidebar(&mut self, ui: &mut Ui) {
+        ui.add_space(4.0);
+        ui.label(RichText::new("BreadCalc").size(24.0).strong().color(ACCENT_TEXT));
+        theme::faint(ui, "выход изделия по формулам (4)–(15) методички");
+        ui.add_space(16.0);
+
+        theme::section_title(ui, "Пресеты");
+        ui.add_space(4.0);
+        let mut load_preset = None;
+        let rows: Vec<(String, String)> = self
+            .presets
+            .iter()
+            .map(|preset| (preset.name.to_string(), preset.desc.to_string()))
+            .collect();
+        for (index, (name, description)) in rows.iter().enumerate() {
+            let width = ui.available_width();
+            if theme::choice(ui, width, name, description, self.preset_idx == Some(index)).clicked()
+            {
+                load_preset = Some(index);
+            }
+            ui.add_space(2.0);
+        }
+        if let Some(index) = load_preset {
+            self.load_preset(index);
+        }
+
+        ui.add_space(14.0);
+        ui.separator();
+        ui.add_space(8.0);
+        theme::section_title(ui, "Итоги");
+        ui.add_space(4.0);
+        match &self.outcome {
+            Some(outcome) => {
+                for (id, title) in
+                    [("Bres", "Выход изделия"), ("SuhYield", "Выход сухариков")]
+                {
+                    if let Some(value) = outcome.result.value(id) {
+                        summary_row(ui, title, &format!("{} кг", fmt2(value)));
+                    }
+                }
+                if let Some(losses) = outcome.result.value("Losses") {
+                    summary_row(ui, "Потери", &format!("{} кг", fmt2(losses)));
+                }
+            }
+            None => theme::faint(ui, "рассчитайте рецептуру"),
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let wide = ui.available_width() >= 860.0;
+        let title = |ui: &mut Ui| {
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Расчёт выхода изделия").size(22.0).strong());
+                theme::faint(
+                    ui,
+                    "BreadCalc · методичка (4)–(15) · группы формул и пошаговый отчёт",
+                );
+            });
+        };
+        if wide {
+            ui.horizontal(|ui| {
+                title(ui);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(theme::outline("Сохранить .txt")).clicked() {
+                        self.save_txt(ctx);
+                    }
+                    if ui.add(theme::action("Копировать")).clicked() {
+                        self.copy_report(ctx);
+                    }
+                    if ui.add(theme::primary("Рассчитать")).clicked() {
+                        self.recalc();
+                    }
+                });
+            });
+        } else {
+            title(ui);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.add(theme::primary("Рассчитать")).clicked() {
+                    self.recalc();
+                }
+                if ui.add(theme::action("Копировать")).clicked() {
+                    self.copy_report(ctx);
+                }
+                if ui.add(theme::outline("Сохранить .txt")).clicked() {
+                    self.save_txt(ctx);
+                }
+            });
+        }
+        ui.add_space(12.0);
+    }
+
+    fn recipe_card(&mut self, ui: &mut Ui, ctx: &egui::Context) -> bool {
+        let mut changed = false;
+        let row_errors = self.row_errors.clone();
+        let content_width = ui.available_width().max(560.0);
+        let fixed = COL_INDEX + COL_MASS + COL_MOISTURE + COL_REMOVE + ROW_GAP * 4.0;
+        let name_width = (content_width - 40.0 - fixed).max(140.0);
+
+        theme::card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                theme::section_title(ui, "Рецептура");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(theme::action("Для печати…")).clicked() {
+                        self.save_html(ctx);
+                    }
+                    if ui.add(theme::action("Сохранить JSON")).clicked() {
+                        self.save_json(ctx);
+                    }
+                    if ui.add(theme::action("Открыть…")).clicked() {
+                        self.open_json(ctx);
+                    }
+                });
+            });
+            ui.add_space(8.0);
+
+            ui.label(RichText::new("Изделие").size(11.5).color(TEXT_FAINT));
+            if ui
+                .add(
+                    TextEdit::singleline(&mut self.name)
+                        .hint_text("название изделия")
+                        .desired_width(f32::INFINITY),
+                )
+                .changed()
+            {
+                changed = true;
+            }
+            ui.add_space(8.0);
+
+            let header = |ui: &mut Ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = ROW_GAP;
+                    cell_text(ui, COL_INDEX, Align2::LEFT_CENTER, "№", true);
+                    cell_text(ui, name_width, Align2::LEFT_CENTER, "Сырьё", true);
+                    cell_text(ui, COL_MASS, Align2::RIGHT_CENTER, "Масса, кг", true);
+                    cell_text(ui, COL_MOISTURE, Align2::RIGHT_CENTER, "Влажность, %", true);
+                    cell_text(ui, COL_REMOVE, Align2::LEFT_CENTER, "", true);
+                });
+            };
+            header(ui);
+            ui.add_space(2.0);
+            ui.separator();
+            ui.add_space(2.0);
+
+            let mut remove = None;
+            for index in 0..self.rows.len() {
+                let name_error = row_errors.contains(&(index, 0));
+                let mass_error = row_errors.contains(&(index, 1));
+                let moisture_error = row_errors.contains(&(index, 2));
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = ROW_GAP;
+                    ui.allocate_ui_with_layout(
+                        vec2(COL_INDEX, 32.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.label(
+                                RichText::new((index + 1).to_string())
+                                    .size(11.5)
+                                    .color(TEXT_FAINT),
+                            );
+                        },
+                    );
+                    let row = &mut self.rows[index];
+                    if text_field(ui, &mut row.name, name_width, name_error, false).changed() {
+                        changed = true;
+                    }
+                    if text_field(ui, &mut row.mass, COL_MASS, mass_error, true).changed() {
+                        changed = true;
+                    }
+                    if text_field(ui, &mut row.moisture, COL_MOISTURE, moisture_error, true)
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    let response = ui.add_sized(
+                        [COL_REMOVE, 32.0],
+                        egui::Button::new(RichText::new("×").color(TEXT_FAINT)).frame(false),
+                    );
+                    if response.on_hover_text("Удалить строку").clicked() {
+                        remove = Some(index);
+                    }
+                });
+                ui.add_space(3.0);
+            }
+            if let Some(index) = remove {
+                self.rows.remove(index);
+                changed = true;
+            }
+
+            ui.add_space(4.0);
+            let add = egui::Button::new(
+                RichText::new("+ Добавить сырьё")
+                    .size(13.0)
+                    .color(ACCENT_TEXT),
+            )
+            .fill(CARD)
+            .stroke(Stroke::new(1.0, CARD_BORDER))
+            .corner_radius(RADIUS_SM)
+            .min_size(vec2(ui.available_width(), 32.0));
+            if ui.add(add).clicked() {
+                self.rows.push(Row::empty());
+                changed = true;
+            }
+            ui.add_space(8.0);
+
+            let quick: Vec<Ingredient> = self
+                .rows
+                .iter()
+                .map(|row| Ingredient {
+                    name: String::new(),
+                    mass: theme::parse_num(&row.mass).unwrap_or(0.0),
+                    moisture: theme::parse_num(&row.moisture).unwrap_or(0.0),
+                })
+                .collect();
+            let (mc, sum_mw) = aggregates(&quick);
+            theme::faint(
+                ui,
+                format!(
+                    "Σ масса m_c = {} кг · Σ(масса·влажность) = {} · позиций: {} · W_ср: {} %",
+                    format_number(mc),
+                    format_number(sum_mw),
+                    self.rows.len(),
+                    if mc > 0.0 {
+                        fmt2(sum_mw / mc)
+                    } else {
+                        "0,00".to_string()
+                    }
+                ),
+            );
+        });
+        changed
+    }
+
+    fn params_card(&mut self, ui: &mut Ui) -> bool {
+        let mut changed = false;
+        let mut toggle: Option<usize> = None;
+        let param_errors = self.param_errors.clone();
+        let labels: Vec<(String, String, String)> = self
+            .params
+            .iter()
+            .map(|field| {
+                (
+                    field.param.title.clone(),
+                    format!("{} · {}", field.param.id, field.param.unit),
+                    field.param.note.clone(),
+                )
+            })
+            .collect();
+
+        theme::card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                theme::section_title(ui, "Параметры расчёта");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(theme::action("Значения по умолчанию")).clicked() {
+                        changed = true;
+                        self.reset_defaults();
+                    }
+                });
+            });
+            ui.add_space(8.0);
+
+            if !self.groups.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    for (index, (group, enabled)) in self.groups.iter().enumerate() {
+                        let chip = egui::Button::selectable(
+                            *enabled,
+                            RichText::new(format!("Считать: {group}")).size(12.5),
+                        )
+                        .fill(if *enabled {
+                            theme::ACCENT.linear_multiply(0.22)
+                        } else {
+                            CARD
+                        })
+                        .stroke(Stroke::new(
+                            1.0,
+                            if *enabled { ACCENT } else { FIELD_BORDER },
+                        ))
+                        .corner_radius(RADIUS_SM);
+                        if ui.add(chip).clicked() {
+                            toggle = Some(index);
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+            }
+
+            let columns_count = if ui.available_width() >= 860.0 { 3 } else { 2 };
+            let chunks: Vec<Vec<usize>> = (0..self.params.len())
+                .collect::<Vec<_>>()
+                .chunks(self.params.len().div_ceil(columns_count).max(1))
+                .map(|chunk| chunk.to_vec())
+                .collect();
+            ui.columns(columns_count, |columns| {
+                for (column_index, indices) in chunks.iter().enumerate() {
+                    let ui = &mut columns[column_index.min(columns_count - 1)];
+                    for &index in indices {
+                        let (title, hint, note) = &labels[index];
+                        ui.label(RichText::new(title).size(12.0).color(TEXT_DIM));
+                        let hint_label = Label::new(RichText::new(hint).size(10.5).color(TEXT_FAINT))
+                            .truncate();
+                        let hint_response = ui.add(hint_label);
+                        if !note.is_empty() {
+                            hint_response.on_hover_text(note.clone());
+                        }
+                        let error = param_errors.contains(&index);
+                        let field = &mut self.params[index];
+                        let width = ui.available_width();
+                        if text_field(ui, &mut field.value, width, error, true).changed() {
+                            changed = true;
+                        }
+                        ui.add_space(6.0);
+                    }
+                }
+            });
+        });
+
+        if let Some(index) = toggle {
+            if let Some(group) = self.groups.get_mut(index) {
+                group.1 = !group.1;
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    fn results(&mut self, ui: &mut Ui) {
+        ui.vertical(|ui| {
+            if let Some(error) = &self.error {
+                egui::Frame::NONE
+                    .fill(theme::DANGER_BG)
+                    .corner_radius(RADIUS_SM)
+                    .inner_margin(10)
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(error).size(13.0).color(DANGER));
+                    });
+                ui.add_space(10.0);
+            }
+
+            let Some(outcome) = &self.outcome else {
+                theme::card_frame().show(ui, |ui| {
+                    ui.set_min_height(120.0);
+                    ui.centered_and_justified(|ui| {
+                        ui.label(
+                            RichText::new("Заполните рецептуру — шаги расчёта появятся здесь")
+                                .size(15.0)
+                                .color(TEXT_DIM),
+                        );
+                    });
+                });
+                return;
+            };
+
+            let finals: Vec<_> = outcome
+                .result
+                .steps
+                .iter()
+                .filter(|step| step.formula.is_final)
+                .collect();
+            for step in &finals {
+                let detail = if step.formula.reference.is_empty() {
+                    step.formula.id.clone()
+                } else {
+                    format!("{} · {}", step.formula.id, step.formula.reference)
+                };
+                theme::metric(
+                    ui,
+                    &step.formula.title,
+                    &fmt2(step.value),
+                    &step.formula.unit,
+                    &detail,
+                );
+                ui.add_space(10.0);
+            }
+
+            if let Some(losses) = outcome.result.value("Losses") {
+                egui::Frame::NONE
+                    .fill(CARD)
+                    .stroke(Stroke::new(1.0, CARD_BORDER))
+                    .corner_radius(RADIUS)
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Сумма технологических потерь")
+                                    .size(12.5)
+                                    .color(TEXT_DIM),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{} кг", fmt2(losses)))
+                                            .monospace()
+                                            .color(TEXT),
+                                    );
+                                },
+                            );
+                        });
+                    });
+                ui.add_space(10.0);
+            }
+
+            theme::card_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                theme::section_title(ui, "Пошаговый расчёт");
+                ui.add_space(6.0);
+                for step in &outcome.result.steps {
+                    let head = if step.formula.reference.is_empty() {
+                        step.formula.title.clone()
+                    } else {
+                        format!("{} {}", step.formula.reference, step.formula.title)
+                    };
+                    ui.horizontal_top(|ui| {
+                        let value_width = 110.0;
+                        let title_width = (ui.available_width() - value_width - 10.0).max(120.0);
+                        ui.allocate_ui_with_layout(
+                            vec2(title_width, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(title_width);
+                                ui.label(RichText::new(head).size(13.0).color(TEXT));
+                                let formula = Label::new(
+                                    RichText::new(format!("{} = {}", step.formula.id, step.expanded))
+                                        .size(10.5)
+                                        .monospace()
+                                        .color(TEXT_FAINT),
+                                )
+                                .truncate();
+                                ui.add(formula).on_hover_text(format!(
+                                    "{} = {}",
+                                    step.formula.id, step.expanded
+                                ));
+                            },
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            ui.allocate_ui(vec2(value_width, 32.0), |ui| {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} {}",
+                                                format_number(step.value).replace('.', ","),
+                                                step.formula.unit
+                                            ))
+                                            .monospace()
+                                            .color(if step.formula.is_final {
+                                                ACCENT_TEXT
+                                            } else {
+                                                TEXT
+                                            }),
+                                        );
+                                    },
+                                );
+                            });
+                        });
+                    });
+                    ui.add_space(2.0);
+                    ui.separator();
+                    ui.add_space(2.0);
+                }
+            });
+        });
+    }
+}
+
+// ── элементы ───────────────────────────────────────────────────────────────
+
+fn cell_text(ui: &mut Ui, width: f32, align: Align2, text: &str, header: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 20.0), egui::Sense::hover());
+    let color = if header { TEXT_FAINT } else { TEXT };
+    theme::paint_line(
+        ui.painter(),
+        rect,
+        text,
+        FontId::proportional(if header { 11.0 } else { 13.0 }),
+        color,
+        align,
+    );
+    response
+}
+
+fn text_field(
+    ui: &mut Ui,
+    buffer: &mut String,
+    width: f32,
+    error: bool,
+    mono: bool,
+) -> egui::Response {
+    ui.scope(|ui| {
+        if error {
+            let visuals = ui.visuals_mut();
+            let stroke = Stroke::new(1.0, DANGER);
+            visuals.widgets.inactive.bg_stroke = stroke;
+            visuals.widgets.hovered.bg_stroke = stroke;
+            visuals.widgets.active.bg_stroke = stroke;
+        }
+        let mut edit = TextEdit::singleline(buffer).desired_width(width);
+        if mono {
+            edit = edit
+                .font(egui::TextStyle::Monospace)
+                .align(Align2::RIGHT_CENTER);
+        }
+        ui.add(edit)
+    })
+    .inner
+}
+
+fn summary_row(ui: &mut Ui, title: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).size(12.0).color(TEXT_FAINT));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(value).size(12.5).monospace().color(TEXT));
+        });
+    });
+    ui.add_space(2.0);
+}
+
+fn fmt2(value: f64) -> String {
+    format!("{value:.2}").replace('.', ",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn state_with_preset(index: usize) -> BreadState {
+        let mut state = BreadState::new();
+        state.load_preset(index);
+        state
+    }
+
+    #[test]
+    fn kontrolny_zlack_match_go_golden() {
+        let state = state_with_preset(0);
+        let outcome = state.outcome.expect("Злаковик считается");
+        let bres = outcome.result.value("Bres").expect("выход изделия");
+        let suh = outcome.result.value("SuhYield").expect("выход сухариков");
+        assert!((bres - 168.13768859961525).abs() < 1e-9);
+        assert!((suh - 117.69638201973066).abs() < 1e-9);
+        assert!(outcome.report.contains("Bres = 168.14 кг"));
+        assert!(outcome.report.contains("SuhYield = 117.70 кг"));
+    }
+
+    #[test]
+    fn invalid_mass_clears_result() {
+        let mut state = state_with_preset(0);
+        state.rows[0].mass = "abc".into();
+        state.recalc();
+        assert!(state.outcome.is_none());
+        assert!(state.error.is_some());
+    }
+
+    #[test]
+    fn empty_recipe_is_reported() {
+        let mut state = state_with_preset(2);
+        state.rows.clear();
+        state.recalc();
+        assert!(state.outcome.is_none());
+        assert!(state.error.as_deref().unwrap_or("").contains("Рецептура пуста"));
+    }
+
+    #[test]
+    fn preset_switch_updates_totals() {
+        let mut state = state_with_preset(0);
+        assert!(state.outcome.is_some());
+        state.load_preset(2);
+        let outcome = state.outcome.expect("лепёшка считается");
+        assert!(outcome.result.value("SuhYield").is_none());
+        assert_eq!(state.rows.len(), 5);
+    }
+
+    #[test]
+    fn document_roundtrip_applies_state() {
+        let mut source = state_with_preset(1);
+        let document = source.build_document().expect("документ строится");
+        let mut target = state_with_preset(3);
+        target.apply_document(document).expect("документ применяется");
+        assert_eq!(target.rows.len(), 10);
+        assert!(target.outcome.is_some());
+    }
+
+    #[test]
+    fn document_with_foreign_parameters_is_rejected() {
+        let mut state = state_with_preset(0);
+        let mut document = state.build_document().expect("документ строится");
+        let value = document.parameters.remove("Wt").expect("параметр есть");
+        document.parameters.insert("WtX".into(), value);
+        let error = state.apply_document(document).unwrap_err();
+        assert!(error.contains("отсутствует параметр"), "{error}");
+    }
+
+    #[test]
+    fn report_matches_go_golden_byte_for_byte() {
+        let state = state_with_preset(1);
+        let outcome = state.outcome.expect("томатный хлеб считается");
+        let golden = include_str!("../../bread-core/tests/golden/report_1.txt");
+        assert_eq!(outcome.report, golden);
+    }
+
+    #[test]
+    fn document_parameters_survive_copy() {
+        let mut state = state_with_preset(0);
+        let document = state.build_document().unwrap();
+        let expected: HashMap<String, f64> = document.parameters.clone();
+        state.load_preset(4);
+        state.apply_document(document.clone()).unwrap();
+        for (id, value) in expected {
+            let field = state.params.iter().find(|f| f.param.id == id).unwrap();
+            let parsed = theme::parse_num(&field.value).unwrap();
+            assert!((parsed - value).abs() < 1e-12);
+        }
+        assert!(!document.ingredients.is_empty());
+    }
+}
