@@ -7,4 +7,5 @@ description = "GUI-приложение Работы 16: расчёт КРАС �
 
 [dependencies]
 amino-core = { workspace = true }
+bread-core = { workspace = true }
 gpui = { workspace = true }
