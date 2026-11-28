@@ -1,7 +1,3 @@
-[profile.release]
-lto = "thin"
-strip = true
-
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/app"]
@@ -13,3 +9,15 @@ license = "MIT"
 
 [workspace.dependencies]
 amino-core = { path = "crates/core" }
+gpui = "0.2.2"
+
+# xattr 0.2.3 (тянется транзитивно zed-async-tar → gpui_http_client) ссылается на
+# ::libc::ENOATTR, который перестал экспортироваться для linux-gnu в libc >= 0.2.182
+# (а rustix в графе зависимостей gpui требует именно эти версии). Патч подставляет
+# ENODATA (=61) — тот же errno в Linux. Снять патч, когда upstream перейдёт на xattr 1.x.
+[patch.crates-io]
+xattr = { path = "patches/xattr" }
+
+[profile.release]
+lto = "thin"
+strip = true

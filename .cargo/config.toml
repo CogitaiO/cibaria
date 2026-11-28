@@ -1,0 +1,7 @@
+# Fedora-обходок: система выдаёт libxkbcommon-x11.so.0, но без dev-симлинка,
+# линковщик не видит `-lxkbcommon-x11`. vendor-libs/ содержит вручную созданный
+# симлинк, здесь добавляем каталог в путь поиска.
+# После `sudo dnf install libxkbcommon-devel` можно удалить этот файл и vendor-libs/.
+# ВАЖНО: cargo следует запускать из корня репозитория (путь в rustflags относительный).
+[build]
+rustflags = ["-L", "native=vendor-libs"]
