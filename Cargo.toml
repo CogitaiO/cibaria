@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/bread-core", "crates/app", "crates/app-egui"]
+# Основной выпуск — egui-интерфейс; GPUI-сборка собирается явно:
+#   cargo build --release -p amino-calc-gpui
+default-members = ["crates/core", "crates/bread-core", "crates/app-egui"]
 
 [workspace.package]
 version = "0.1.0"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Устанавливает ярлык «Лабораторные расчёты» в меню приложений GNOME.
-# Запускает release-бинарник из репозитория (не debug!).
+# Запускает release-бинарник нового egui-интерфейса (не debug!).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,9 +20,12 @@ Type=Application
 Name=Лабораторные расчёты
 Comment=КРАС и БЦ (Работа 16) и BreadCalc — расчёт выхода хлеба
 Exec=$BIN
+TryExec=$BIN
 Icon=$ICON
 Terminal=false
+StartupNotify=true
 Categories=Education;Science;
+Keywords=КРАС;БЦ;BreadCalc;хлеб;белок;аминокислоты;
 StartupWMClass=amino-calc
 EOF
 

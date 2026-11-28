@@ -1,9 +1,13 @@
 [package]
-name = "amino-calc"
+name = "amino-calc-gpui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "GUI-приложение Работы 16: расчёт КРАС и БЦ сырья"
+description = "Предыдущий интерфейс на GPUI (запасной; выпуск — amino-calc на egui)"
+
+[[bin]]
+name = "amino-calc-gpui"
+path = "src/main.rs"
 
 [dependencies]
 amino-core = { workspace = true }

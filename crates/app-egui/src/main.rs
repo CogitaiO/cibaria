@@ -7,14 +7,34 @@ mod bread;
 mod files;
 mod theme;
 
-use eframe::egui::{self, Align, Layout, RichText, Ui};
+use eframe::egui::{self, vec2, Align, Layout, RichText, Ui};
 
 use theme::{ACCENT_TEXT, TEXT_FAINT};
+
+const WINDOW_WIDTH: f32 = 1280.0;
+const WINDOW_HEIGHT: f32 = 820.0;
+/// Высота заголовка Adwaita; нужна, чтобы проверить, влезает ли окно в монитор.
+const TITLE_BAR_HEIGHT: f32 = 35.0;
+
+/// На Wayland с дробным масштабом winit может создать окно меньше
+/// запрошенного (например, 960×600 при 125 %). Второй кадр уже знает размер
+/// монитора — тогда просим проектный размер, если он помещается.
+fn initial_resize_target(
+    pixels_per_point: f32,
+    screen: egui::Vec2,
+    monitor: Option<egui::Vec2>,
+) -> Option<egui::Vec2> {
+    let target = vec2(WINDOW_WIDTH, WINDOW_HEIGHT);
+    let outer = vec2(target.x, target.y + TITLE_BAR_HEIGHT);
+    let monitor_fits = monitor.is_some_and(|m| m.x >= outer.x + 40.0 && m.y >= outer.y + 40.0);
+    let window_too_small = screen.x + 1.0 < target.x || screen.y + 1.0 < target.y;
+    (pixels_per_point > 1.0 && window_too_small && monitor_fits).then_some(target)
+}
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 820.0])
+            .with_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
             .with_min_inner_size([900.0, 620.0])
             .with_decorations(true)
             .with_title("Лабораторные расчёты"),
@@ -51,15 +71,29 @@ struct App {
     mode: Mode,
     amino: amino::AminoState,
     bread: bread::BreadState,
+    /// На fractional-scale Wayland winit иногда создаёт окно меньше
+    /// запрошенного; возвращаем ему проектный размер после первого кадра.
+    sized: u8,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::install(&cc.egui_ctx);
+        if std::env::var_os("AMINO_DEBUG_VIEWPORT").is_some() {
+            eprintln!(
+                "viewport ppp={} zoom={} screen={:?} monitor={:?} inner={:?}",
+                cc.egui_ctx.pixels_per_point(),
+                cc.egui_ctx.zoom_factor(),
+                cc.egui_ctx.input(|i| i.raw.screen_rect),
+                cc.egui_ctx.input(|i| i.viewport().monitor_size),
+                cc.egui_ctx.input(|i| i.viewport().inner_rect),
+            );
+        }
         Self {
             mode: Mode::Amino,
             amino: amino::AminoState::new(),
             bread: bread::BreadState::new(),
+            sized: 0,
         }
     }
 }
@@ -72,6 +106,26 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         ui.painter().rect_filled(ui.max_rect(), 0.0, theme::CANVAS);
         let ctx = ui.ctx().clone();
+        if self.sized < 3 {
+            self.sized += 1;
+            let ppp = ctx.pixels_per_point();
+            if let Some(screen) = ctx.input(|i| i.raw.screen_rect) {
+                if std::env::var_os("AMINO_DEBUG_VIEWPORT").is_some() {
+                    eprintln!(
+                        "frame {} ppp={ppp} screen={screen:?} monitor={:?}",
+                        self.sized,
+                        ctx.input(|i| i.viewport().monitor_size)
+                    );
+                }
+                if self.sized >= 2 {
+                    let monitor = ctx.input(|i| i.viewport().monitor_size);
+                    if let Some(target) = initial_resize_target(ppp, screen.size(), monitor) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target));
+                    }
+                }
+            }
+            ctx.request_repaint();
+        }
 
         let (enter, save, open) = ctx.input(|input| {
             (
@@ -113,7 +167,11 @@ impl eframe::App for App {
                             .strong()
                             .color(ACCENT_TEXT),
                     );
-                    ui.label(RichText::new("коллекция работ").size(11.0).color(TEXT_FAINT));
+                    ui.label(
+                        RichText::new("коллекция работ")
+                            .size(11.0)
+                            .color(TEXT_FAINT),
+                    );
                     ui.add_space(14.0);
                     if tab(
                         ui,
@@ -139,7 +197,11 @@ impl eframe::App for App {
             .frame(theme::chrome_frame())
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new(self.mode.hints()).size(11.5).color(TEXT_FAINT));
+                    ui.label(
+                        RichText::new(self.mode.hints())
+                            .size(11.5)
+                            .color(TEXT_FAINT),
+                    );
                     let status = match self.mode {
                         Mode::Amino => self.amino.status(),
                         Mode::Bread => self.bread.status(),
@@ -156,5 +218,42 @@ impl eframe::App for App {
             Mode::Amino => self.amino.ui(ui, &ctx),
             Mode::Bread => self.bread.ui(ui, &ctx),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_resize_at_100_percent() {
+        assert_eq!(
+            initial_resize_target(1.0, vec2(1280.0, 820.0), Some(vec2(1536.0, 960.0))),
+            None
+        );
+    }
+
+    #[test]
+    fn resize_at_fractional_scale_when_monitor_fits() {
+        assert_eq!(
+            initial_resize_target(1.25, vec2(960.0, 600.0), Some(vec2(1536.0, 960.0))),
+            Some(vec2(1280.0, 820.0))
+        );
+    }
+
+    #[test]
+    fn no_resize_when_window_already_wide() {
+        assert_eq!(
+            initial_resize_target(1.25, vec2(1280.0, 820.0), Some(vec2(1536.0, 960.0))),
+            None
+        );
+    }
+
+    #[test]
+    fn no_resize_when_monitor_too_small() {
+        assert_eq!(
+            initial_resize_target(1.25, vec2(960.0, 600.0), Some(vec2(1024.0, 640.0))),
+            None
+        );
     }
 }

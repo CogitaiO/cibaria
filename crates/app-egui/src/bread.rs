@@ -460,7 +460,13 @@ impl BreadState {
             .exact_size(240.0)
             .resizable(false)
             .frame(theme::panel_frame())
-            .show(ui, |ui| self.sidebar(ui));
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("bread-sidebar-scroll")
+                    .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.sidebar(ui));
+            });
 
         egui::Frame::NONE
             .fill(theme::CANVAS)
