@@ -1,7 +1,7 @@
 //! Оболочка приложения: переключатель работ и общий верхний бар.
 //! Добавление новой лабораторной — новый режим `Mode` + отдельная view.
 
-use gpui::{div, prelude::*, px, rgb, App, Context, ElementId, Entity, FontWeight, Window};
+use gpui::{div, prelude::*, px, rgb, App, Context, Div, ElementId, Entity, FontWeight, Window};
 
 use crate::app_view::Calculator;
 use crate::bread::BreadView;
@@ -9,6 +9,7 @@ use crate::tokens::{
     ACCENT_TEXT, CANVAS, CARD, CARD_BORDER, CHROME, HOVER, PRESSED, RADIUS_SM, SEPARATOR, TEXT,
     TEXT_FAINT,
 };
+use crate::window_frame;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -70,55 +71,58 @@ impl AppRoot {
         }
         tab
     }
+
+    fn top_bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let caption = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(ACCENT_TEXT))
+                    .child("Лабораторные расчёты"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(TEXT_FAINT))
+                    .child("коллекция работ"),
+            );
+
+        let bar = div()
+            .h(px(50.0))
+            .flex_shrink_0()
+            .px_4()
+            .flex()
+            .items_center()
+            .gap_4()
+            .bg(rgb(CHROME))
+            .border_b_1()
+            .border_color(rgb(SEPARATOR))
+            .child(window_frame::drag_area(caption, window))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(self.tab(Mode::Amino, "КРАС и БЦ", "Работа 16 · белок сырья", cx))
+                    .child(self.tab(Mode::Bread, "BreadCalc", "выход хлеба · (4)–(15)", cx)),
+            );
+
+        window_frame::add_controls(bar, window)
+    }
 }
 
 impl Render for AppRoot {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = div()
             .flex()
             .flex_col()
             .bg(rgb(CANVAS))
             .text_color(rgb(TEXT))
-            .child(
-                div()
-                    .h(px(50.0))
-                    .flex_shrink_0()
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .gap_4()
-                    .bg(rgb(CHROME))
-                    .border_b_1()
-                    .border_color(rgb(SEPARATOR))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(ACCENT_TEXT))
-                                    .child("Лабораторные расчёты"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_FAINT))
-                                    .child("коллекция работ"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(self.tab(Mode::Amino, "КРАС и БЦ", "Работа 16 · белок сырья", cx))
-                            .child(self.tab(Mode::Bread, "BreadCalc", "выход хлеба · (4)–(15)", cx)),
-                    ),
-            )
+            .child(self.top_bar(window, cx))
             .child(
                 div()
                     .flex_1()
@@ -126,6 +130,7 @@ impl Render for AppRoot {
                     .flex()
                     .when(self.mode == Mode::Amino, |d| d.child(self.amino.clone()))
                     .when(self.mode == Mode::Bread, |d| d.child(self.bread.clone())),
-            )
+            );
+        window_frame::decorate(content, window)
     }
 }
