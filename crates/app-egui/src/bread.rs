@@ -13,7 +13,9 @@ use bread_core::{
     Document, Formula, Ingredient, Inputs, Model, Param, Preset,
 };
 use eframe::egui::scroll_area::ScrollBarVisibility;
-use eframe::egui::{self, vec2, Align2, Label, RichText, Sense, Stroke, TextEdit, Ui};
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, Label, Rect, Response, RichText, Sense, Stroke, TextEdit, Ui,
+};
 
 use crate::files::{FileTask, Format};
 use crate::icons::{self, Icon};
@@ -227,6 +229,92 @@ impl ModelEditor {
 struct Outcome {
     result: CalcResult,
     report: String,
+}
+
+/// Материальный баланс стандартной модели BreadCalc. Строится только если
+/// в результате есть `Bt` и `Bres`; пользовательская модель без этих формул
+/// просто не показывает схему.
+struct MassFlow {
+    mc: f64,
+    water: f64,
+    dough: f64,
+    output: f64,
+    losses: f64,
+    parts: [FlowPart; 4],
+}
+
+struct FlowPart {
+    label: &'static str,
+    value: f64,
+    detail: &'static str,
+}
+
+impl MassFlow {
+    fn from_result(result: &CalcResult) -> Option<Self> {
+        let mc = *result.vars.get("Mc")?;
+        let dough = result.value("Bt")?;
+        let output = result.value("Bres")?;
+        if !mc.is_finite()
+            || !dough.is_finite()
+            || !output.is_finite()
+            || dough <= 0.0
+            || output < 0.0
+        {
+            return None;
+        }
+        let sum = |ids: &[&str]| -> f64 {
+            ids.iter()
+                .filter_map(|id| result.value(id))
+                .filter(|value| value.is_finite())
+                .sum()
+        };
+        let parts = [
+            FlowPart {
+                label: "Подготовка",
+                value: sum(&["Pm", "Ptm", "Zbr", "Zrazd"]),
+                detail: "Пм + Птм + Збр + Зразд",
+            },
+            FlowPart {
+                label: "Упёк",
+                value: sum(&["Zup"]),
+                detail: "Зуп",
+            },
+            FlowPart {
+                label: "Усушка",
+                value: sum(&["Zus"]),
+                detail: "Зус",
+            },
+            FlowPart {
+                label: "Крошка и брак",
+                value: sum(&["Pkr", "Psht", "Pbr"]),
+                detail: "Пкр + Пшт + Пбр",
+            },
+        ];
+        let losses = parts.iter().map(|part| part.value).sum();
+        Some(Self {
+            mc,
+            water: (dough - mc).max(0.0),
+            dough,
+            output,
+            losses,
+            parts,
+        })
+    }
+
+    fn balance(&self) -> f64 {
+        self.losses + self.output
+    }
+}
+
+fn flow_fractions(values: &[f64]) -> Vec<f32> {
+    let total: f64 = values.iter().map(|value| value.max(0.0)).sum();
+    if total <= 0.0 {
+        return vec![0.0; values.len()];
+    }
+    values
+        .iter()
+        .map(|value| (value.max(0.0) / total) as f32)
+        .collect()
 }
 
 pub struct BreadState {
@@ -1616,6 +1704,12 @@ impl BreadState {
                 return;
             };
 
+            let flow = MassFlow::from_result(&outcome.result);
+            if let Some(flow) = &flow {
+                mass_flow_card(ui, flow);
+                ui.add_space(10.0);
+            }
+
             let finals: Vec<_> = outcome
                 .result
                 .steps
@@ -1623,6 +1717,9 @@ impl BreadState {
                 .filter(|step| step.formula.is_final)
                 .collect();
             for step in &finals {
+                if flow.is_some() && step.formula.id == "Bres" {
+                    continue;
+                }
                 let detail = step.formula.id.clone();
                 let animated = ui.ctx().animate_value_with_time(
                     ui.scope_id().with(("bread-final", &step.formula.id)),
@@ -1644,32 +1741,34 @@ impl BreadState {
                 ui.add_space(10.0);
             }
 
-            if let Some(losses) = outcome.result.value("Losses") {
-                egui::Frame::NONE
-                    .fill(CARD.resolve())
-                    .stroke(Stroke::new(1.0, CARD_BORDER))
-                    .corner_radius(RADIUS)
-                    .inner_margin(egui::Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("Сумма технологических потерь")
-                                    .font(theme::ui(12.5, 400))
-                                    .color(TEXT_DIM),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        RichText::new(format!("{} кг", fmt2(losses)))
-                                            .font(theme::mono(12.5, 500))
-                                            .color(TEXT),
-                                    );
-                                },
-                            );
+            if flow.is_none() {
+                if let Some(losses) = outcome.result.value("Losses") {
+                    egui::Frame::NONE
+                        .fill(CARD.resolve())
+                        .stroke(Stroke::new(1.0, CARD_BORDER))
+                        .corner_radius(RADIUS)
+                        .inner_margin(egui::Margin::symmetric(12, 10))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Сумма технологических потерь")
+                                        .font(theme::ui(12.5, 400))
+                                        .color(TEXT_DIM),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(format!("{} кг", fmt2(losses)))
+                                                .font(theme::mono(12.5, 500))
+                                                .color(TEXT),
+                                        );
+                                    },
+                                );
+                            });
                         });
-                    });
-                ui.add_space(10.0);
+                    ui.add_space(10.0);
+                }
             }
 
             theme::card(ui, |ui| {
@@ -1924,6 +2023,283 @@ fn text_field(
     .inner
 }
 
+fn flow_caption(ui: &mut Ui, label: &str, value: f64, color: Color32) {
+    ui.label(
+        RichText::new(label)
+            .font(theme::ui(11.0, 400))
+            .color(TEXT_FAINT),
+    );
+    ui.label(
+        RichText::new(format!("{} кг", fmt2(value)))
+            .font(theme::mono(12.5, 500))
+            .color(color),
+    );
+}
+
+fn flow_swatch(ui: &mut Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+    ui.painter().rect_filled(rect, 2.0, color);
+}
+
+fn flow_percent(value: f64, total: f64) -> String {
+    if total <= 0.0 {
+        "—".to_string()
+    } else {
+        format!("{} %", theme::fmt1(value / total * 100.0))
+    }
+}
+
+fn flow_legend_row(ui: &mut Ui, color: Color32, part: &FlowPart, total: f64) -> Response {
+    ui.horizontal(|ui| {
+        flow_swatch(ui, color);
+        ui.label(
+            RichText::new(part.label)
+                .font(theme::ui(11.5, 400))
+                .color(TEXT_DIM),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{} кг · {}",
+                    fmt2(part.value),
+                    flow_percent(part.value, total)
+                ))
+                .font(theme::mono(10.5, 400))
+                .color(TEXT_FAINT),
+            );
+        });
+    })
+    .response
+}
+
+fn mass_flow_card(ui: &mut Ui, flow: &MassFlow) {
+    let balance = flow.balance();
+    let values = [
+        flow.parts[0].value,
+        flow.parts[1].value,
+        flow.parts[2].value,
+        flow.parts[3].value,
+        flow.output,
+    ];
+    let target = flow_fractions(&values);
+    let animation = motion::duration(motion::RECALC);
+    let animated: Vec<f32> = target
+        .iter()
+        .enumerate()
+        .map(|(index, fraction)| {
+            ui.ctx().animate_value_with_time(
+                ui.scope_id().with(("flow-fraction", index)),
+                *fraction,
+                animation,
+            )
+        })
+        .collect();
+    let animated_total: f32 = animated.iter().sum();
+    let fractions: Vec<f32> = if animated_total > 0.0 {
+        animated
+            .iter()
+            .map(|value| value / animated_total)
+            .collect()
+    } else {
+        vec![0.0; animated.len()]
+    };
+
+    theme::card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                theme::section_title(ui, "Материальные потоки");
+                theme::faint(ui, "Сырьё → тесто → выход");
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                ui.vertical(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new("кг")
+                                .font(theme::ui(11.0, 400))
+                                .color(TEXT_FAINT),
+                        );
+                        ui.label(
+                            RichText::new(fmt2(flow.output))
+                                .font(theme::mono(22.0, 500))
+                                .color(theme::ACCENT_TEXT.resolve()),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new("готовый выход")
+                                .font(theme::ui(10.5, 400))
+                                .color(TEXT_FAINT),
+                        );
+                    });
+                });
+            });
+        });
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            flow_caption(ui, "Сырьё", flow.mc, TEXT.resolve());
+            ui.label(
+                RichText::new("+")
+                    .font(theme::ui(12.0, 400))
+                    .color(TEXT_FAINT),
+            );
+            flow_caption(ui, "вода", flow.water, TEXT_DIM.resolve());
+            ui.label(
+                RichText::new("→")
+                    .font(theme::ui(12.0, 400))
+                    .color(TEXT_FAINT),
+            );
+            flow_caption(ui, "тесто", flow.dough, theme::ACCENT_TEXT.resolve());
+        });
+        ui.add_space(8.0);
+
+        let (bar_rect, bar_response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+        let painter = ui.painter();
+        painter.rect_filled(bar_rect, 8.0, theme::SEPARATOR.resolve());
+        let mut segments: Vec<(usize, Rect)> = Vec::new();
+        let mut x = bar_rect.left();
+        for (index, fraction) in fractions.iter().enumerate() {
+            let width = bar_rect.width() * *fraction;
+            if width <= 0.0 {
+                continue;
+            }
+            let right = (x + width).min(bar_rect.right());
+            let rect = Rect::from_min_max(pos2(x, bar_rect.top()), pos2(right, bar_rect.bottom()));
+            let color = if index < 4 {
+                theme::chart_loss(index)
+            } else {
+                theme::chart_secondary()
+            };
+            let left_round = if index == 0 { 8 } else { 0 };
+            let right_round = if index == 4 { 8 } else { 0 };
+            painter.rect_filled(
+                rect,
+                egui::CornerRadius {
+                    nw: left_round,
+                    sw: left_round,
+                    ne: right_round,
+                    se: right_round,
+                },
+                color,
+            );
+            if index < 4 {
+                painter.line_segment(
+                    [
+                        pos2(right, rect.top() + 1.0),
+                        pos2(right, rect.bottom() - 1.0),
+                    ],
+                    Stroke::new(1.0, CARD.resolve()),
+                );
+            }
+            segments.push((index, rect));
+            x = right;
+        }
+        painter.rect_stroke(
+            bar_rect.shrink(0.5),
+            8.0,
+            Stroke::new(1.0, CARD_BORDER),
+            egui::StrokeKind::Inside,
+        );
+
+        let hovered = bar_response.hover_pos().and_then(|position| {
+            segments
+                .iter()
+                .find(|(_, rect)| rect.contains(position))
+                .map(|(index, _)| *index)
+        });
+        if let Some(index) = hovered {
+            if let Some((_, rect)) = segments.iter().find(|(candidate, _)| *candidate == index) {
+                painter.rect_stroke(
+                    rect.shrink(0.5),
+                    3.0,
+                    Stroke::new(1.5, theme::TEXT.resolve()),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+        if let Some((_, rect)) = segments.iter().find(|(index, _)| *index == 4) {
+            if rect.width() > 96.0 {
+                painter.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    format!("{} кг", fmt2(flow.output)),
+                    theme::mono(12.0, 600),
+                    theme::CANVAS.resolve(),
+                );
+            }
+        }
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            flow_swatch(ui, theme::chart_secondary());
+            ui.label(
+                RichText::new("Выход изделия")
+                    .font(theme::ui(11.5, 500))
+                    .color(TEXT_DIM),
+            );
+            ui.label(
+                RichText::new(format!("{} кг", fmt2(flow.output)))
+                    .font(theme::mono(12.0, 600))
+                    .color(TEXT),
+            );
+            ui.label(
+                RichText::new(flow_percent(flow.output, balance))
+                    .font(theme::mono(10.5, 400))
+                    .color(TEXT_FAINT),
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            ui.label(
+                RichText::new(format!(
+                    "Потери {} кг · {} от баланса",
+                    fmt2(flow.losses),
+                    flow_percent(flow.losses, balance)
+                ))
+                .font(theme::mono(10.5, 400))
+                .color(TEXT_FAINT),
+            );
+        });
+        ui.add_space(6.0);
+        if ui.available_width() >= 520.0 {
+            ui.columns(2, |columns| {
+                for (index, part) in flow.parts.iter().enumerate() {
+                    let column = &mut columns[index % 2];
+                    let response = flow_legend_row(column, theme::chart_loss(index), part, balance);
+                    let _ = response.on_hover_text(part.detail);
+                }
+            });
+        } else {
+            for (index, part) in flow.parts.iter().enumerate() {
+                let response = flow_legend_row(ui, theme::chart_loss(index), part, balance);
+                let _ = response.on_hover_text(part.detail);
+            }
+        }
+
+        if let Some(index) = hovered {
+            let text = if index < 4 {
+                let part = &flow.parts[index];
+                format!(
+                    "{}\n{}\n{} кг · {} от баланса",
+                    part.label,
+                    part.detail,
+                    fmt2(part.value),
+                    flow_percent(part.value, balance)
+                )
+            } else {
+                format!(
+                    "Готовый выход\nBres\n{} кг · {} от баланса",
+                    fmt2(flow.output),
+                    flow_percent(flow.output, balance)
+                )
+            };
+            let _ = bar_response.on_hover_text(text);
+        }
+    });
+}
+
 fn summary_row(ui: &mut Ui, title: &str, value: &str) {
     ui.horizontal(|ui| {
         ui.label(
@@ -2074,5 +2450,37 @@ mod tests {
             assert!((parsed - value).abs() < 1e-12);
         }
         assert!(!document.ingredients.is_empty());
+    }
+
+    #[test]
+    fn mass_flow_matches_golden() {
+        let state = state_with_preset(0);
+        let outcome = state.outcome.expect("Злаковик считается");
+        let flow = MassFlow::from_result(&outcome.result).expect("баланс строится");
+        assert!((flow.dough - 199.35238095238094).abs() < 1e-9);
+        assert!((flow.output - 168.13768859961525).abs() < 1e-9);
+        assert!((flow.losses - 31.214692352765688).abs() < 1e-9);
+        assert!((flow.mc - 119.0).abs() < 1e-9);
+        assert!((flow.water - 80.35238095238094).abs() < 1e-9);
+        let sum: f64 = flow.parts.iter().map(|part| part.value).sum::<f64>() + flow.output;
+        assert!((sum - flow.dough).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mass_flow_fractions_sum_to_one() {
+        let fractions = flow_fractions(&[3.5, 19.6, 7.1, 0.1, 168.1]);
+        let sum: f32 = fractions.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-6);
+        assert!(fractions[4] > 0.8);
+        assert!(flow_fractions(&[0.0; 5]).iter().all(|value| *value == 0.0));
+    }
+
+    #[test]
+    fn mass_flow_is_absent_without_standard_formulas() {
+        let result = CalcResult {
+            steps: Vec::new(),
+            vars: HashMap::new(),
+        };
+        assert!(MassFlow::from_result(&result).is_none());
     }
 }

@@ -223,6 +223,41 @@ pub fn mode_soft(mode: Mode) -> Color32 {
     mode_palette(current_theme(), mode).soft
 }
 
+// ── Графики ─────────────────────────────────────────────────────────────────
+
+/// Цвет сетки радара и спарклайна.
+pub fn chart_grid() -> Color32 {
+    with_alpha(TEXT_FAINT.resolve(), 36)
+}
+
+/// Цвет осей и подписей шкалы.
+pub fn chart_axis() -> Color32 {
+    with_alpha(TEXT_FAINT.resolve(), 72)
+}
+
+/// Основная серия графика: аминокислотный акцент.
+pub fn chart_primary() -> Color32 {
+    mode_accent(Mode::Amino)
+}
+
+/// Вторая серия графика: тёплый акцент BreadCalc.
+pub fn chart_secondary() -> Color32 {
+    mode_accent(Mode::Bread)
+}
+
+/// Сегмент потерь в балансе массы. Подготовка — серый, упёк — золотой,
+/// усушка — красноватый, крошка — светлый серый. Готовый выход рисуется
+/// отдельно, `chart_secondary`.
+pub fn chart_loss(index: usize) -> Color32 {
+    let (color, alpha) = match index {
+        0 => (TEXT_FAINT.resolve(), 110),
+        1 => (WARNING.resolve(), 170),
+        2 => (DANGER.resolve(), 130),
+        _ => (TEXT_DIM.resolve(), 150),
+    };
+    with_alpha(color, alpha)
+}
+
 const WARM: Palette = Palette {
     canvas: rgb(0x16120F),
     dock: rgb(0x1E1914),
@@ -907,6 +942,11 @@ pub(crate) fn lerp_color(from: Color32, to: Color32, t: f32) -> Color32 {
     )
 }
 
+/// Тот же цвет с другой прозрачностью. Нужен графикам и мягким подсветкам.
+pub fn with_alpha(color: Color32, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+}
+
 struct ButtonColors {
     fill: Color32,
     stroke: Color32,
@@ -1155,6 +1195,74 @@ pub fn error_banner(ui: &mut Ui, text: &str) {
                 ui.label(RichText::new(text).font(self::ui(12.5, 400)).color(DANGER));
             });
     });
+}
+
+/// Компактный сегмент переключателя (таблица/радар и т. п.).
+///
+/// Возвращает обычный `Response`, поэтому сегмент остаётся в Tab-порядке и
+/// работает по Enter/Space как кнопка.
+pub fn segment(ui: &mut Ui, text: &str, selected: bool) -> Response {
+    let font = self::ui(12.0, if selected { 600 } else { 500 });
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), TEXT.resolve());
+    let width = (galley.size().x + 22.0).max(58.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, text)
+    });
+    let hover_t = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        response.hovered(),
+        crate::motion::duration(crate::motion::HOVER),
+    );
+    let fill = if selected {
+        with_alpha(ACCENT.resolve(), 30)
+    } else if response.is_pointer_button_down_on() {
+        PRESSED.resolve()
+    } else {
+        lerp_color(Color32::TRANSPARENT, HOVER.resolve(), hover_t)
+    };
+    if fill.a() > 0 {
+        ui.painter()
+            .rect(rect, RADIUS_SM, fill, Stroke::NONE, StrokeKind::Inside);
+    }
+    if selected {
+        ui.painter().rect_stroke(
+            rect.shrink(0.5),
+            RADIUS_SM,
+            Stroke::new(1.0, with_alpha(ACCENT.resolve(), 130)),
+            StrokeKind::Inside,
+        );
+    } else {
+        ui.painter().rect_stroke(
+            rect.shrink(0.5),
+            RADIUS_SM,
+            Stroke::new(1.0, with_alpha(TEXT_FAINT.resolve(), 45)),
+            StrokeKind::Inside,
+        );
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.shrink(1.5),
+            RADIUS_SM - 1,
+            Stroke::new(1.0, ACCENT.resolve()),
+            StrokeKind::Inside,
+        );
+    }
+    paint_line(
+        ui.painter(),
+        rect,
+        text,
+        font,
+        if selected {
+            ACCENT_TEXT.resolve()
+        } else {
+            TEXT_DIM.resolve()
+        },
+        Align2::CENTER_CENTER,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Одна кнопка на всю плитку; текст не регистрирует отдельные области ввода.

@@ -8,7 +8,9 @@ use std::time::Instant;
 
 use amino_core::{calculate, format_report, presets, AminoAcid, CalcResult, Input, Preset, ALL_AC};
 use eframe::egui::scroll_area::ScrollBarVisibility;
-use eframe::egui::{self, vec2, Align2, Color32, Label, RichText, Sense, TextEdit, Ui};
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, Label, Pos2, Rect, RichText, Sense, Stroke, TextEdit, Ui,
+};
 
 use workspace_core::AminoDocument;
 
@@ -33,6 +35,13 @@ struct FieldErrors {
     amounts: [Option<&'static str>; 8],
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum ScoresView {
+    #[default]
+    Table,
+    Radar,
+}
+
 pub struct AminoState {
     name: String,
     mb: String,
@@ -43,6 +52,9 @@ pub struct AminoState {
     active_preset: Option<usize>,
     presets: Vec<Preset>,
     history: Vec<CalcResult>,
+    scores_view: ScoresView,
+    radar_selected: Option<usize>,
+    radar_hover: Option<usize>,
     save_task: Option<FileTask<PathBuf>>,
     dirty: bool,
     glow_at: Option<Instant>,
@@ -63,6 +75,9 @@ impl AminoState {
             active_preset: None,
             presets: presets(),
             history: Vec::new(),
+            scores_view: ScoresView::Table,
+            radar_selected: None,
+            radar_hover: None,
             save_task: None,
             dirty: true,
             glow_at: None,
@@ -134,6 +149,8 @@ impl AminoState {
         self.dirty = true;
         self.glow_at = None;
         self.last_limiting = None;
+        self.radar_selected = None;
+        self.radar_hover = None;
     }
 
     pub fn title(&self) -> String {
@@ -475,7 +492,14 @@ impl AminoState {
         if self.history.is_empty() {
             theme::faint(ui, "последние расчёты появятся здесь");
         }
-        let mut restore = None;
+        let mut restore = if self.history.is_empty() {
+            None
+        } else {
+            history_sparkline(ui, &self.history)
+        };
+        if !self.history.is_empty() {
+            ui.add_space(6.0);
+        }
         let rows: Vec<(String, String)> = self
             .history
             .iter()
@@ -508,8 +532,9 @@ impl AminoState {
             ui.add_space(2.0);
         }
         if let Some(index) = restore {
-            let result = self.history[index].clone();
-            self.load_result(&result);
+            if let Some(result) = self.history.get(index).cloned() {
+                self.load_result(&result);
+            }
         }
     }
 
@@ -806,15 +831,80 @@ impl AminoState {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
         }
+        let mut view = self.scores_view;
+        let mut radar_selected = self.radar_selected;
+        let mut radar_hover = self.radar_hover;
+        let detail = (view == ScoresView::Radar)
+            .then_some(radar_hover.or(radar_selected))
+            .flatten()
+            .and_then(|index| result.entries.get(index));
+        let detail_text = if let Some(entry) = detail {
+            format!(
+                "{} · A_ni {:.0} · A_ki {} · AC {} %{}",
+                entry.acid.name_ru(),
+                entry.a_ni,
+                theme::fmt1(entry.a_ki),
+                theme::fmt1(entry.ac),
+                if entry.limiting {
+                    " · лимитирующая"
+                } else {
+                    ""
+                }
+            )
+        } else {
+            "AC, % от эталона · шкала 0–200".to_string()
+        };
+        let detail_color = if detail.map(|entry| entry.limiting).unwrap_or(false) {
+            WARNING
+        } else if detail.is_some() {
+            TEXT_DIM
+        } else {
+            TEXT_FAINT
+        };
         theme::card_compact(ui, |ui| {
             ui.set_width(ui.available_width());
-            theme::section_title(ui, "Пошаговая таблица скоров");
-            ui.add_space(4.0);
-            egui::ScrollArea::horizontal()
-                .id_salt("amino-table-scroll")
-                .auto_shrink([false, true])
-                .show(ui, |ui| scores_table(ui, &result, glow));
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    theme::section_title(ui, "Аминокислотный профиль");
+                    ui.add(
+                        Label::new(
+                            RichText::new(detail_text)
+                                .font(theme::ui(12.0, 400))
+                                .color(detail_color),
+                        )
+                        .truncate(),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if theme::segment(ui, "Радар", view == ScoresView::Radar).clicked() {
+                        view = ScoresView::Radar;
+                    }
+                    if theme::segment(ui, "Таблица", view == ScoresView::Table).clicked() {
+                        view = ScoresView::Table;
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            match view {
+                ScoresView::Table => {
+                    egui::ScrollArea::horizontal()
+                        .id_salt("amino-table-scroll")
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| scores_table(ui, &result, glow));
+                }
+                ScoresView::Radar => {
+                    radar_chart(ui, &result, &mut radar_selected, &mut radar_hover, glow);
+                }
+            }
         });
+        self.scores_view = view;
+        self.radar_selected = radar_selected;
+        self.radar_hover = if view == ScoresView::Radar {
+            radar_hover
+        } else {
+            None
+        };
     }
 }
 
@@ -967,6 +1057,454 @@ fn scores_table(ui: &mut Ui, result: &CalcResult, glow: f32) {
     }
 }
 
+// ── радар аминокислот ──────────────────────────────────────────────────────
+
+const RADAR_MAX: f64 = 200.0;
+/// Подписи лучей стоят чуть снаружи кольца; наведение на них тоже выбирает луч.
+const RADAR_HIT_MARGIN: f32 = 34.0;
+
+fn short_acid(acid: AminoAcid) -> &'static str {
+    match acid {
+        AminoAcid::Valine => "Вал",
+        AminoAcid::Isoleucine => "Иле",
+        AminoAcid::Leucine => "Лей",
+        AminoAcid::Lysine => "Лиз",
+        AminoAcid::MethionineCystine => "Мет+Цис",
+        AminoAcid::Threonine => "Тре",
+        AminoAcid::Tryptophan => "Три",
+        AminoAcid::PhenylalanineTyrosine => "Фен+Тир",
+    }
+}
+
+fn radar_angle(index: usize) -> f32 {
+    -std::f32::consts::FRAC_PI_2 + index as f32 * std::f32::consts::TAU / 8.0
+}
+
+fn radar_point(center: Pos2, radius: f32, index: usize, value: f64) -> Pos2 {
+    let angle = radar_angle(index);
+    let r = radius * (value as f32 / RADAR_MAX as f32).clamp(0.0, 1.0);
+    center + vec2(angle.cos(), angle.sin()) * r
+}
+
+fn radar_axis_point(center: Pos2, radius: f32, index: usize) -> Pos2 {
+    let angle = radar_angle(index);
+    center + vec2(angle.cos(), angle.sin()) * radius
+}
+
+/// Ближайший луч радара под указателем. Верх — индекс 0, дальше по часовой.
+fn radar_hit(center: Pos2, radius: f32, pointer: Pos2) -> Option<usize> {
+    let offset = pointer - center;
+    let distance = offset.length();
+    if distance < 10.0 || distance > radius {
+        return None;
+    }
+    let angle = offset.y.atan2(offset.x) + std::f32::consts::FRAC_PI_2;
+    let step = std::f32::consts::TAU / 8.0;
+    Some(((angle / step).round() as i32).rem_euclid(8) as usize)
+}
+
+fn radar_chart(
+    ui: &mut Ui,
+    result: &CalcResult,
+    selected: &mut Option<usize>,
+    hover: &mut Option<usize>,
+    glow: f32,
+) {
+    let width = ui.available_width().max(280.0);
+    let height = 264.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let center = rect.center();
+    let radius = ((height * 0.5) - 38.0).min((width * 0.5) - 70.0).max(70.0);
+    let painter = ui.painter();
+
+    painter.circle_filled(center, radius, theme::with_alpha(TEXT_FAINT.resolve(), 5));
+    for ring in [0.25, 0.5, 0.75, 1.0] {
+        let points: Vec<Pos2> = (0..8)
+            .map(|index| radar_axis_point(center, radius * ring, index))
+            .collect();
+        painter.add(egui::Shape::closed_line(
+            points,
+            Stroke::new(
+                1.0,
+                if ring >= 1.0 {
+                    theme::chart_axis()
+                } else {
+                    theme::chart_grid()
+                },
+            ),
+        ));
+    }
+    for (ring, label) in [(0.5, "100"), (1.0, "200")] {
+        painter.text(
+            pos2(center.x + 5.0, center.y - radius * ring),
+            Align2::LEFT_CENTER,
+            label,
+            theme::mono(9.0, 400),
+            theme::with_alpha(TEXT_FAINT.resolve(), 120),
+        );
+    }
+    for index in 0..8 {
+        painter.line_segment(
+            [center, radar_axis_point(center, radius, index)],
+            Stroke::new(1.0, theme::chart_grid()),
+        );
+    }
+
+    let animation = motion::duration(motion::RECALC);
+    let mut values = [0.0f64; 8];
+    for (index, entry) in result.entries.iter().enumerate() {
+        let animated = ui.ctx().animate_value_with_time(
+            ui.scope_id().with(("radar-ac-anim", index)),
+            entry.ac as f32,
+            animation,
+        ) as f64;
+        values[index] = if (animated - entry.ac).abs() < 0.05 {
+            entry.ac
+        } else {
+            animated
+        };
+    }
+    let points: Vec<Pos2> = values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| radar_point(center, radius, index, *value))
+        .collect();
+
+    let pointer = response.hover_pos();
+    let hovered =
+        pointer.and_then(|position| radar_hit(center, radius + RADAR_HIT_MARGIN, position));
+    let clicked = ui.input(|input| input.pointer.primary_clicked()) && response.contains_pointer();
+    if clicked {
+        if let Some(index) =
+            pointer.and_then(|position| radar_hit(center, radius + RADAR_HIT_MARGIN, position))
+        {
+            *selected = if *selected == Some(index) {
+                None
+            } else {
+                Some(index)
+            };
+        }
+    }
+    let active = hovered.or(*selected).filter(|index| *index < 8);
+
+    if let Some(index) = active {
+        painter.line_segment(
+            [center, radar_axis_point(center, radius, index)],
+            Stroke::new(1.4, theme::with_alpha(ACCENT.resolve(), 130)),
+        );
+    }
+
+    let fill = theme::with_alpha(theme::chart_primary(), 34);
+    for index in 0..8 {
+        let next = (index + 1) % 8;
+        painter.add(egui::Shape::convex_polygon(
+            vec![center, points[index], points[next]],
+            fill,
+            Stroke::NONE,
+        ));
+    }
+    painter.add(egui::Shape::closed_line(
+        points.clone(),
+        Stroke::new(1.8, theme::chart_primary()),
+    ));
+
+    for (index, point) in points.iter().enumerate() {
+        let entry = &result.entries[index];
+        let active_here = active == Some(index);
+        let color = if entry.limiting {
+            WARNING.resolve()
+        } else if active_here {
+            theme::ACCENT_TEXT.resolve()
+        } else {
+            theme::chart_primary()
+        };
+        let dot = if active_here { 4.4 } else { 3.1 };
+        painter.circle_filled(*point, dot, color);
+        if entry.limiting {
+            painter.circle_stroke(*point, dot + 2.8, Stroke::new(1.2, WARNING));
+            if glow > 0.0 {
+                painter.circle_stroke(
+                    *point,
+                    dot + 2.8 + 5.0 * glow,
+                    Stroke::new(
+                        1.4,
+                        theme::with_alpha(WARNING.resolve(), (110.0 * glow) as u8),
+                    ),
+                );
+            }
+        }
+    }
+
+    for (index, entry) in result.entries.iter().enumerate() {
+        let angle = radar_angle(index);
+        let direction = vec2(angle.cos(), angle.sin());
+        let outer = radar_axis_point(center, radius + 8.0, index);
+        let (align, label_pos) = if direction.x.abs() < 0.2 {
+            if direction.y < 0.0 {
+                (Align2::CENTER_BOTTOM, outer - vec2(0.0, 1.0))
+            } else {
+                (Align2::CENTER_TOP, outer + vec2(0.0, 1.0))
+            }
+        } else if direction.x > 0.0 {
+            (Align2::LEFT_CENTER, outer)
+        } else {
+            (Align2::RIGHT_CENTER, outer)
+        };
+        let active_here = active == Some(index);
+        let color = if entry.limiting {
+            WARNING.resolve()
+        } else if active_here {
+            theme::ACCENT_TEXT.resolve()
+        } else {
+            TEXT_DIM.resolve()
+        };
+        painter.text(
+            label_pos,
+            align,
+            short_acid(entry.acid),
+            theme::ui(11.5, if active_here { 600 } else { 500 }),
+            color,
+        );
+        let value_pos = if direction.y < -0.7 {
+            label_pos - vec2(0.0, 12.0)
+        } else {
+            label_pos + vec2(0.0, 12.0)
+        };
+        painter.text(
+            value_pos,
+            align,
+            format!("{} %", theme::fmt1(entry.ac)),
+            theme::mono(9.5, 400),
+            if active_here {
+                theme::ACCENT_TEXT.resolve()
+            } else {
+                TEXT_FAINT.resolve()
+            },
+        );
+    }
+
+    *hover = hovered;
+
+    if let Some(index) = hovered {
+        let entry = &result.entries[index];
+        let _ = response.on_hover_text(format!(
+            "{}\nA_ni {:.0} мг/100 г\nA_ki {} мг/г\nAC {} %{}",
+            entry.acid.name_ru(),
+            entry.a_ni,
+            theme::fmt1(entry.a_ki),
+            theme::fmt1(entry.ac),
+            if entry.limiting {
+                "\nлимитирующая аминокислота"
+            } else {
+                ""
+            }
+        ));
+    }
+}
+
+// ── спарклайн истории ──────────────────────────────────────────────────────
+
+fn sparkline_y(plot: Rect, value: f64, max: f64) -> f32 {
+    let fraction = (value / max.max(1.0)).clamp(0.0, 1.0) as f32;
+    plot.bottom() - plot.height() * fraction
+}
+
+fn legend_dot(ui: &mut Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(7.0, 7.0), Sense::hover());
+    ui.painter().circle_filled(rect.center(), 3.0, color);
+}
+
+fn history_sparkline(ui: &mut Ui, history: &[CalcResult]) -> Option<usize> {
+    let count = history.len().min(12);
+    if count == 0 {
+        return None;
+    }
+    let chrono: Vec<&CalcResult> = history[..count].iter().rev().collect();
+    let mut peak = 100.0f64;
+    for entry in &chrono {
+        peak = peak.max(entry.kras);
+        if !entry.bc_out_of_range() {
+            peak = peak.max(entry.bc);
+        }
+    }
+    let y_max = if peak <= 100.0 {
+        100.0
+    } else {
+        (peak / 50.0).ceil() * 50.0
+    };
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        legend_dot(ui, theme::chart_primary());
+        ui.label(
+            RichText::new("КРАС")
+                .font(theme::ui(10.0, 500))
+                .color(TEXT_FAINT),
+        );
+        ui.add_space(5.0);
+        legend_dot(ui, theme::chart_secondary());
+        ui.label(
+            RichText::new("БЦ")
+                .font(theme::ui(10.0, 500))
+                .color(TEXT_FAINT),
+        );
+    });
+    ui.add_space(3.0);
+
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
+    let plot = Rect::from_min_max(rect.min + vec2(23.0, 5.0), rect.max - vec2(3.0, 7.0));
+    let painter = ui.painter();
+    for (value, label) in [(0.0, "0".to_string()), (100.0, "100".to_string())] {
+        if value > y_max {
+            continue;
+        }
+        let y = sparkline_y(plot, value, y_max);
+        painter.line_segment(
+            [pos2(plot.left(), y), pos2(plot.right(), y)],
+            Stroke::new(1.0, theme::chart_grid()),
+        );
+        painter.text(
+            pos2(plot.left() - 4.0, y),
+            Align2::RIGHT_CENTER,
+            label,
+            theme::mono(8.5, 400),
+            TEXT_FAINT.resolve(),
+        );
+    }
+
+    let x_at = |index: usize| {
+        if count == 1 {
+            plot.center().x
+        } else {
+            plot.left() + plot.width() * index as f32 / (count - 1) as f32
+        }
+    };
+    let kras_points: Vec<Pos2> = chrono
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| pos2(x_at(index), sparkline_y(plot, entry.kras, y_max)))
+        .collect();
+
+    if kras_points.len() > 1 {
+        let area_fill = theme::with_alpha(theme::chart_primary(), 18);
+        for index in 0..kras_points.len() - 1 {
+            let left = kras_points[index];
+            let right = kras_points[index + 1];
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    left,
+                    right,
+                    pos2(right.x, plot.bottom()),
+                    pos2(left.x, plot.bottom()),
+                ],
+                area_fill,
+                Stroke::NONE,
+            ));
+        }
+        painter.add(egui::Shape::line(
+            kras_points.clone(),
+            Stroke::new(1.6, theme::chart_primary()),
+        ));
+    }
+
+    let mut bc_segment: Vec<Pos2> = Vec::new();
+    for (index, entry) in chrono.iter().enumerate() {
+        if entry.bc_out_of_range() {
+            if bc_segment.len() > 1 {
+                painter.add(egui::Shape::line(
+                    std::mem::take(&mut bc_segment),
+                    Stroke::new(1.4, theme::chart_secondary()),
+                ));
+            } else {
+                bc_segment.clear();
+            }
+        } else {
+            bc_segment.push(pos2(x_at(index), sparkline_y(plot, entry.bc, y_max)));
+        }
+    }
+    if bc_segment.len() > 1 {
+        painter.add(egui::Shape::line(
+            bc_segment,
+            Stroke::new(1.4, theme::chart_secondary()),
+        ));
+    }
+
+    let hovered = response.hover_pos().and_then(|position| {
+        if !plot.expand(4.0).contains(position) {
+            return None;
+        }
+        let visual_index = if count == 1 {
+            0
+        } else {
+            let step = plot.width() / (count - 1) as f32;
+            ((position.x - plot.left()) / step)
+                .round()
+                .clamp(0.0, (count - 1) as f32) as usize
+        };
+        Some(count - 1 - visual_index)
+    });
+    let clicked = ui.input(|input| input.pointer.primary_clicked()) && response.contains_pointer();
+
+    for (visual_index, entry) in chrono.iter().enumerate() {
+        let point = kras_points[visual_index];
+        let latest = visual_index + 1 == count;
+        painter.circle_filled(
+            point,
+            if latest { 3.2 } else { 2.1 },
+            theme::chart_primary(),
+        );
+        if !entry.bc_out_of_range() {
+            painter.circle_filled(
+                pos2(point.x, sparkline_y(plot, entry.bc, y_max)),
+                if latest { 3.0 } else { 1.9 },
+                theme::chart_secondary(),
+            );
+        }
+    }
+
+    if let Some(index) = hovered {
+        let x = x_at(count - 1 - index);
+        painter.line_segment(
+            [pos2(x, plot.top()), pos2(x, plot.bottom())],
+            Stroke::new(1.0, theme::with_alpha(TEXT_FAINT.resolve(), 70)),
+        );
+        let entry = &history[index];
+        painter.circle_filled(
+            pos2(x, sparkline_y(plot, entry.kras, y_max)),
+            4.0,
+            theme::chart_primary(),
+        );
+        if !entry.bc_out_of_range() {
+            painter.circle_filled(
+                pos2(x, sparkline_y(plot, entry.bc, y_max)),
+                3.6,
+                theme::chart_secondary(),
+            );
+        }
+        let name = if entry.input.name.trim().is_empty() {
+            "Без названия"
+        } else {
+            entry.input.name.trim()
+        };
+        let bc = if entry.bc_out_of_range() {
+            "нет".to_string()
+        } else {
+            format!("{} %", theme::fmt1(entry.bc))
+        };
+        let _ = response.on_hover_text(format!(
+            "{name}\nКРАС {} % · БЦ {bc}\nЛимит: {}\nщелчок — восстановить расчёт",
+            theme::fmt1(entry.kras),
+            entry.limiting.name_ru()
+        ));
+    }
+
+    if clicked {
+        hovered
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1063,5 +1601,43 @@ mod tests {
         state.load_preset(0);
         assert_eq!(state.mb, "20,5");
         assert_eq!(state.amounts[0], "1010");
+    }
+
+    #[test]
+    fn radar_geometry_uses_percent_scale() {
+        let center = pos2(200.0, 200.0);
+        let full = radar_point(center, 100.0, 0, 200.0);
+        assert!((full.x - center.x).abs() < 0.01);
+        assert!((full.y - 100.0).abs() < 0.01);
+
+        let half = radar_point(center, 100.0, 0, 100.0);
+        assert!((half.y - 150.0).abs() < 0.01);
+
+        let zero = radar_point(center, 100.0, 3, 0.0);
+        assert!((zero.x - center.x).abs() < 0.01);
+        assert!((zero.y - center.y).abs() < 0.01);
+
+        let clamped = radar_point(center, 100.0, 0, 400.0);
+        assert!((clamped.y - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn radar_hit_is_clockwise_from_top() {
+        let center = pos2(100.0, 100.0);
+        assert_eq!(radar_hit(center, 100.0, pos2(100.0, 0.0)), Some(0));
+        assert_eq!(radar_hit(center, 100.0, pos2(200.0, 100.0)), Some(2));
+        assert_eq!(radar_hit(center, 100.0, pos2(100.0, 200.0)), Some(4));
+        assert_eq!(radar_hit(center, 100.0, pos2(0.0, 100.0)), Some(6));
+        assert_eq!(radar_hit(center, 100.0, center), None);
+        assert_eq!(radar_hit(center, 100.0, pos2(300.0, 100.0)), None);
+    }
+
+    #[test]
+    fn sparkline_scale_places_zero_at_bottom() {
+        let plot = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 50.0));
+        assert!((sparkline_y(plot, 0.0, 100.0) - 50.0).abs() < 0.01);
+        assert!((sparkline_y(plot, 50.0, 100.0) - 25.0).abs() < 0.01);
+        assert!((sparkline_y(plot, 100.0, 100.0) - 0.0).abs() < 0.01);
+        assert!((sparkline_y(plot, 300.0, 100.0) - 0.0).abs() < 0.01);
     }
 }
