@@ -11,6 +11,7 @@ mod files;
 mod hub;
 mod recent;
 mod recipes;
+mod settings;
 mod theme;
 mod workspace;
 
@@ -63,6 +64,7 @@ struct App {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::set_initial_theme(settings::load_theme());
         theme::install(&cc.egui_ctx);
         if std::env::var_os("AMINO_DEBUG_VIEWPORT").is_some() {
             eprintln!(

@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::scroll_area::ScrollBarVisibility;
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, FontId, RichText, Sense, Stroke, StrokeKind, Ui,
+    self, pos2, vec2, Align, Align2, Color32, FontId, Layout, RichText, Sense, Stroke, StrokeKind,
+    Ui,
 };
 use workspace_core::{dir_is_empty, has_manifest, Workspace};
 
@@ -69,25 +70,29 @@ impl Hub {
             .map(HubAction::Open)
             .unwrap_or(HubAction::None);
 
-        egui::Frame::NONE.fill(theme::CANVAS).show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("hub-scroll")
-                .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let inner_width = (ui.available_width() - SIDE_MARGIN * 2.0).max(0.0);
-                    let content_width = inner_width.min(CONTENT_MAX_WIDTH);
-                    ui.add_space(72.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(SIDE_MARGIN + (inner_width - content_width).max(0.0) * 0.5);
-                        ui.vertical(|ui| {
-                            ui.set_width(content_width);
-                            self.content(ui, ctx, &mut action);
+        egui::Frame::NONE
+            .fill(theme::CANVAS.resolve())
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("hub-scroll")
+                    .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let inner_width = (ui.available_width() - SIDE_MARGIN * 2.0).max(0.0);
+                        let content_width = inner_width.min(CONTENT_MAX_WIDTH);
+                        ui.add_space(72.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(
+                                SIDE_MARGIN + (inner_width - content_width).max(0.0) * 0.5,
+                            );
+                            ui.vertical(|ui| {
+                                ui.set_width(content_width);
+                                self.content(ui, ctx, &mut action);
+                            });
                         });
+                        ui.add_space(32.0);
                     });
-                    ui.add_space(32.0);
-                });
-        });
+            });
 
         if self.pending_init.is_some() {
             self.init_dialog(ctx, &mut action);
@@ -160,8 +165,13 @@ impl Hub {
     }
 
     fn recent_list(&mut self, ui: &mut Ui, action: &mut HubAction) {
-        ui.label(RichText::new("Недавние папки").size(18.0).strong());
-        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Недавние папки").size(18.0).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                theme::theme_menu(ui);
+            });
+        });
+        ui.add_space(8.0);
 
         if self.recents.entries.is_empty() {
             empty_recents(ui);

@@ -308,7 +308,7 @@ impl AminoState {
             });
 
         egui::Frame::NONE
-            .fill(theme::CANVAS)
+            .fill(theme::CANVAS.resolve())
             .inner_margin(20)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
@@ -580,7 +580,7 @@ impl AminoState {
             if let Some(banner) = &self.banner {
                 ui.add_space(8.0);
                 egui::Frame::NONE
-                    .fill(theme::DANGER_BG)
+                    .fill(theme::DANGER_BG.resolve())
                     .corner_radius(RADIUS_SM)
                     .inner_margin(10)
                     .show(ui, |ui| {
@@ -648,7 +648,7 @@ impl AminoState {
                 .max_by(|a, b| a.ac.total_cmp(&b.ac))
             {
                 egui::Frame::NONE
-                    .fill(theme::DANGER_BG)
+                    .fill(theme::DANGER_BG.resolve())
                     .corner_radius(RADIUS)
                     .inner_margin(egui::Margin::symmetric(12, 10))
                     .show(ui, |ui| {
@@ -676,7 +676,7 @@ impl AminoState {
         }
 
         egui::Frame::NONE
-            .fill(theme::WARNING_BG)
+            .fill(theme::WARNING_BG.resolve())
             .corner_radius(RADIUS)
             .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {

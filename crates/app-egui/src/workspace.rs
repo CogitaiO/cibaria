@@ -409,6 +409,7 @@ impl WorkspaceState {
                         })
                         .response
                         .on_hover_text("Все расчёты папки");
+                        theme::theme_menu(ui);
                     });
                 });
                 ui.add_space(2.0);
@@ -478,7 +479,7 @@ impl WorkspaceState {
         }
 
         egui::Frame::NONE
-            .fill(theme::CANVAS)
+            .fill(theme::CANVAS.resolve())
             .inner_margin(0)
             .show(ui, |ui| {
                 if self.documents.get(self.active).is_some() {

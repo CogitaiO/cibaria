@@ -858,7 +858,7 @@ impl BreadState {
             });
 
         egui::Frame::NONE
-            .fill(theme::CANVAS)
+            .fill(theme::CANVAS.resolve())
             .inner_margin(20)
             .show(ui, |ui| {
                 self.header(ui, ctx);
@@ -956,7 +956,7 @@ impl BreadState {
                     if let Some(error) = &editor.error {
                         ui.add_space(8.0);
                         egui::Frame::NONE
-                            .fill(theme::DANGER_BG)
+                            .fill(theme::DANGER_BG.resolve())
                             .corner_radius(RADIUS_SM)
                             .inner_margin(8)
                             .show(ui, |ui| {
@@ -1271,7 +1271,7 @@ impl BreadState {
                         Align2::LEFT_CENTER,
                         (index + 1).to_string(),
                         FontId::proportional(11.5),
-                        TEXT_FAINT,
+                        TEXT_FAINT.resolve(),
                     );
                     let row = &mut self.rows[index];
                     if text_field(ui, &mut row.name, name_width, name_error, false).changed() {
@@ -1306,7 +1306,7 @@ impl BreadState {
                     .size(13.0)
                     .color(ACCENT_TEXT),
             )
-            .fill(CARD)
+            .fill(CARD.resolve())
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .corner_radius(RADIUS_SM)
             .min_size(vec2(name_width, 32.0));
@@ -1387,7 +1387,7 @@ impl BreadState {
                         .fill(if *enabled {
                             theme::ACCENT.linear_multiply(0.22)
                         } else {
-                            CARD
+                            CARD.resolve()
                         })
                         .stroke(Stroke::new(
                             1.0,
@@ -1445,7 +1445,7 @@ impl BreadState {
         ui.vertical(|ui| {
             if let Some(error) = &self.error {
                 egui::Frame::NONE
-                    .fill(theme::DANGER_BG)
+                    .fill(theme::DANGER_BG.resolve())
                     .corner_radius(RADIUS_SM)
                     .inner_margin(10)
                     .show(ui, |ui| {
@@ -1488,7 +1488,7 @@ impl BreadState {
 
             if let Some(losses) = outcome.result.value("Losses") {
                 egui::Frame::NONE
-                    .fill(CARD)
+                    .fill(CARD.resolve())
                     .stroke(Stroke::new(1.0, CARD_BORDER))
                     .corner_radius(RADIUS)
                     .inner_margin(egui::Margin::symmetric(12, 10))
@@ -1595,7 +1595,7 @@ fn formula_editor(
     }
     for (index, formula) in formulas.iter_mut().enumerate() {
         egui::Frame::NONE
-            .fill(theme::FIELD)
+            .fill(theme::FIELD.resolve())
             .stroke(Stroke::new(1.0, FIELD_BORDER))
             .corner_radius(RADIUS_SM)
             .inner_margin(10)
@@ -1657,7 +1657,7 @@ fn param_editor(ui: &mut Ui, params: &mut [ParamDraft], action: &mut Option<Edit
     }
     for (index, param) in params.iter_mut().enumerate() {
         egui::Frame::NONE
-            .fill(theme::FIELD)
+            .fill(theme::FIELD.resolve())
             .stroke(Stroke::new(1.0, FIELD_BORDER))
             .corner_radius(RADIUS_SM)
             .inner_margin(10)
