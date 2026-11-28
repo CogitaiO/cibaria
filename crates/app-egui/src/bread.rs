@@ -3,13 +3,14 @@
 //! Ядро (`bread_core`) перенесено из Go-версии; расчёты сверены на примерах.
 //! Этот модуль отвечает только за черновик, действия и отрисовку.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use bread_core::recipe::DOCUMENT_VERSION;
 use bread_core::{
     aggregates, default_model, format_number, plain_report, presets, printable_html, CalcResult,
-    Document, Ingredient, Inputs, Model, Param, Preset,
+    Document, Formula, Ingredient, Inputs, Model, Param, Preset,
 };
 use eframe::egui::{
     self, vec2, Align2, FontId, Label, RichText, Sense, Stroke, TextEdit, Ui,
@@ -53,6 +54,171 @@ struct DraftParam {
     value: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditorTab {
+    Formulas,
+    Params,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditorAction {
+    Apply,
+    Reset,
+    Save,
+    Open,
+    Close,
+    AddFormula,
+    RemoveFormula(usize),
+    AddParam,
+    RemoveParam(usize),
+}
+
+struct FormulaDraft {
+    id: String,
+    title: String,
+    unit: String,
+    expr: String,
+    group: String,
+    is_final: bool,
+    reference: String,
+}
+
+impl FormulaDraft {
+    fn from_formula(formula: &Formula) -> Self {
+        Self {
+            id: formula.id.clone(),
+            title: formula.title.clone(),
+            unit: formula.unit.clone(),
+            expr: formula.expr.clone(),
+            group: formula.group.clone(),
+            is_final: formula.is_final,
+            reference: formula.reference.clone(),
+        }
+    }
+
+    fn blank() -> Self {
+        Self {
+            id: String::new(),
+            title: String::new(),
+            unit: String::new(),
+            expr: String::new(),
+            group: String::new(),
+            is_final: false,
+            reference: String::new(),
+        }
+    }
+
+    fn to_formula(&self) -> Formula {
+        Formula {
+            id: self.id.trim().to_string(),
+            title: self.title.trim().to_string(),
+            unit: self.unit.trim().to_string(),
+            expr: self.expr.trim().to_string(),
+            reference: self.reference.clone(),
+            group: self.group.trim().to_string(),
+            is_final: self.is_final,
+        }
+    }
+}
+
+struct ParamDraft {
+    id: String,
+    title: String,
+    unit: String,
+    note: String,
+    value: String,
+}
+
+impl ParamDraft {
+    fn from_param(param: &Param) -> Self {
+        Self {
+            id: param.id.clone(),
+            title: param.title.clone(),
+            unit: param.unit.clone(),
+            note: param.note.clone(),
+            value: theme::fmt_num(param.value),
+        }
+    }
+
+    fn blank() -> Self {
+        Self {
+            id: String::new(),
+            title: String::new(),
+            unit: String::new(),
+            note: String::new(),
+            value: String::new(),
+        }
+    }
+
+    fn to_param(&self) -> Result<Param, String> {
+        let value = theme::parse_num(&self.value).ok_or_else(|| {
+            format!(
+                "Параметр «{}»: значение должно быть числом",
+                if self.id.trim().is_empty() {
+                    self.title.trim()
+                } else {
+                    self.id.trim()
+                }
+            )
+        })?;
+        Ok(Param {
+            id: self.id.trim().to_string(),
+            title: self.title.trim().to_string(),
+            unit: self.unit.trim().to_string(),
+            note: self.note.trim().to_string(),
+            value,
+        })
+    }
+}
+
+struct ModelEditor {
+    tab: EditorTab,
+    formulas: Vec<FormulaDraft>,
+    params: Vec<ParamDraft>,
+    error: Option<String>,
+}
+
+impl ModelEditor {
+    fn from_model(model: &Model) -> Self {
+        Self {
+            tab: EditorTab::Formulas,
+            formulas: model.formulas.iter().map(FormulaDraft::from_formula).collect(),
+            params: model.params.iter().map(ParamDraft::from_param).collect(),
+            error: None,
+        }
+    }
+
+    fn to_model(&self) -> Result<Model, String> {
+        let params = self
+            .params
+            .iter()
+            .map(ParamDraft::to_param)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Model {
+            params,
+            formulas: self.formulas.iter().map(FormulaDraft::to_formula).collect(),
+        })
+    }
+
+    fn check(&self) -> Result<Model, Vec<String>> {
+        let model = self.to_model().map_err(|error| vec![error])?;
+        let problems = model.validate();
+        if problems.is_empty() {
+            Ok(model)
+        } else {
+            Err(problems
+                .iter()
+                .take(6)
+                .map(ToString::to_string)
+                .collect())
+        }
+    }
+
+    fn reset_default(&mut self) {
+        *self = Self::from_model(&default_model());
+    }
+}
+
 struct Outcome {
     result: CalcResult,
     report: String,
@@ -76,6 +242,9 @@ pub struct BreadState {
     save_html: Option<FileTask<PathBuf>>,
     save_json: Option<FileTask<PathBuf>>,
     open_json: Option<FileTask<Document>>,
+    editor: Option<ModelEditor>,
+    save_model_task: Option<FileTask<PathBuf>>,
+    open_model_task: Option<FileTask<Model>>,
 }
 
 impl BreadState {
@@ -105,6 +274,9 @@ impl BreadState {
             save_html: None,
             save_json: None,
             open_json: None,
+            editor: None,
+            save_model_task: None,
+            open_model_task: None,
         };
         this.load_preset(0);
         this
@@ -334,6 +506,83 @@ impl BreadState {
         self.recalc();
     }
 
+    fn open_editor(&mut self) {
+        self.editor = Some(ModelEditor::from_model(&self.model));
+    }
+
+    fn apply_model(&mut self, model: Model) {
+        let values: HashMap<String, String> = self
+            .params
+            .drain(..)
+            .map(|field| (field.param.id, field.value))
+            .collect();
+        let enabled_groups: HashMap<String, bool> = self.groups.drain(..).collect();
+        self.model = model;
+        self.params = self
+            .model
+            .params
+            .iter()
+            .map(|param| DraftParam {
+                value: values
+                    .get(&param.id)
+                    .cloned()
+                    .unwrap_or_else(|| theme::fmt_num(param.value)),
+                param: param.clone(),
+            })
+            .collect();
+        self.groups = self
+            .model
+            .groups()
+            .into_iter()
+            .map(|group| {
+                let enabled = enabled_groups.get(&group).copied().unwrap_or(false);
+                (group, enabled)
+            })
+            .collect();
+        self.preset_idx = None;
+        self.recalc();
+    }
+
+    fn save_model(&mut self, ctx: &egui::Context) {
+        if self.save_model_task.is_some() {
+            return;
+        }
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        let model = match editor.check() {
+            Ok(model) => model,
+            Err(problems) => {
+                if let Some(editor) = &mut self.editor {
+                    editor.error = Some(problems.join("\n"));
+                }
+                return;
+            }
+        };
+        match FileTask::spawn(ctx, move || Format::Model.save_model("model", &model)) {
+            Ok(task) => self.save_model_task = Some(task),
+            Err(error) => {
+                if let Some(editor) = &mut self.editor {
+                    editor.error = Some(error);
+                }
+            }
+        }
+    }
+
+    fn open_model(&mut self, ctx: &egui::Context) {
+        if self.open_model_task.is_some() {
+            return;
+        }
+        match FileTask::spawn(ctx, || Format::Model.open_model()) {
+            Ok(task) => self.open_model_task = Some(task),
+            Err(error) => {
+                if let Some(editor) = &mut self.editor {
+                    editor.error = Some(error);
+                }
+            }
+        }
+    }
+
     fn copy_report(&mut self, ctx: &egui::Context) {
         let Some(outcome) = &self.outcome else {
             self.error = Some("Сначала выполните расчёт".into());
@@ -441,6 +690,27 @@ impl BreadState {
             Some(Err(error)) => self.error = Some(error),
             None => {}
         }
+        match FileTask::take_finished(&mut self.save_model_task) {
+            Some(Ok(Some(path))) => self.flash(format!("Модель сохранена: {}", path.display())),
+            Some(Ok(None)) => self.flash("Сохранение отменено"),
+            Some(Err(error)) => self.error = Some(error),
+            None => {}
+        }
+        match FileTask::take_finished(&mut self.open_model_task) {
+            Some(Ok(Some(model))) => {
+                self.editor = Some(ModelEditor::from_model(&model));
+                self.flash("Модель открыта");
+            }
+            Some(Ok(None)) => {}
+            Some(Err(error)) => {
+                if let Some(editor) = &mut self.editor {
+                    editor.error = Some(error);
+                } else {
+                    self.error = Some(error);
+                }
+            }
+            None => {}
+        }
     }
 
     // ── отрисовка ─────────────────────────────────────────────────────────
@@ -516,6 +786,148 @@ impl BreadState {
                     self.recalc();
                 }
             });
+        self.editor_ui(ctx);
+    }
+
+    fn editor_ui(&mut self, ctx: &egui::Context) {
+        if self.editor.is_none() {
+            return;
+        }
+        let mut open = true;
+        let mut action = None;
+        if let Some(editor) = self.editor.as_mut() {
+            egui::Window::new("Модель формул")
+                .open(&mut open)
+                .resizable(true)
+                .default_width(820.0)
+                .min_width(640.0)
+                .show(ctx, |ui| {
+                    ui.set_min_width(640.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .selectable_label(editor.tab == EditorTab::Formulas, "Формулы")
+                            .clicked()
+                        {
+                            editor.tab = EditorTab::Formulas;
+                        }
+                        if ui
+                            .selectable_label(editor.tab == EditorTab::Params, "Параметры")
+                            .clicked()
+                        {
+                            editor.tab = EditorTab::Params;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(theme::outline("Открыть .cibaria")).clicked() {
+                                action = Some(EditorAction::Open);
+                            }
+                            if ui.add(theme::outline("Сохранить .cibaria")).clicked() {
+                                action = Some(EditorAction::Save);
+                            }
+                        });
+                    });
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(
+                            "Модель задаёт параметры и формулы расчёта. Её можно передать другому человеку файлом .cibaria.",
+                        )
+                        .size(11.5)
+                        .color(TEXT_FAINT),
+                    );
+                    if let Some(error) = &editor.error {
+                        ui.add_space(8.0);
+                        egui::Frame::NONE
+                            .fill(theme::DANGER_BG)
+                            .corner_radius(RADIUS_SM)
+                            .inner_margin(8)
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(error).size(12.0).color(DANGER));
+                            });
+                    }
+                    ui.add_space(8.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("bread-model-editor-scroll")
+                        .max_height(430.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| match editor.tab {
+                            EditorTab::Formulas => {
+                                formula_editor(ui, &mut editor.formulas, &mut action)
+                            }
+                            EditorTab::Params => {
+                                param_editor(ui, &mut editor.params, &mut action)
+                            }
+                        });
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.add(theme::primary("Применить")).clicked() {
+                            action = Some(EditorAction::Apply);
+                        }
+                        if ui.add(theme::action("Встроенная модель")).clicked() {
+                            action = Some(EditorAction::Reset);
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(theme::action("Закрыть")).clicked() {
+                                action = Some(EditorAction::Close);
+                            }
+                        });
+                    });
+                });
+        }
+        match action {
+            Some(EditorAction::Apply) => {
+                let checked = self.editor.as_ref().map(ModelEditor::check);
+                match checked {
+                    Some(Ok(model)) => {
+                        self.apply_model(model);
+                        self.editor = None;
+                        self.flash("Модель формул обновлена");
+                    }
+                    Some(Err(problems)) => {
+                        if let Some(editor) = &mut self.editor {
+                            editor.error = Some(problems.join("\n"));
+                        }
+                    }
+                    None => {}
+                }
+            }
+            Some(EditorAction::Reset) => {
+                if let Some(editor) = &mut self.editor {
+                    editor.reset_default();
+                }
+            }
+            Some(EditorAction::Save) => self.save_model(ctx),
+            Some(EditorAction::Open) => self.open_model(ctx),
+            Some(EditorAction::Close) => self.editor = None,
+            Some(EditorAction::AddFormula) => {
+                if let Some(editor) = &mut self.editor {
+                    editor.formulas.push(FormulaDraft::blank());
+                }
+            }
+            Some(EditorAction::RemoveFormula(index)) => {
+                if let Some(editor) = &mut self.editor {
+                    if index < editor.formulas.len() {
+                        editor.formulas.remove(index);
+                    }
+                }
+            }
+            Some(EditorAction::AddParam) => {
+                if let Some(editor) = &mut self.editor {
+                    editor.params.push(ParamDraft::blank());
+                }
+            }
+            Some(EditorAction::RemoveParam(index)) => {
+                if let Some(editor) = &mut self.editor {
+                    if index < editor.params.len() {
+                        editor.params.remove(index);
+                    }
+                }
+            }
+            None => {}
+        }
+        if !open {
+            self.editor = None;
+        }
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
@@ -587,6 +999,9 @@ impl BreadState {
                     if ui.add(theme::action("Копировать")).clicked() {
                         self.copy_report(ctx);
                     }
+                    if ui.add(theme::outline("Формулы…")).clicked() {
+                        self.open_editor();
+                    }
                     if ui.add(theme::primary("Рассчитать")).clicked() {
                         self.recalc();
                     }
@@ -598,6 +1013,9 @@ impl BreadState {
             ui.horizontal(|ui| {
                 if ui.add(theme::primary("Рассчитать")).clicked() {
                     self.recalc();
+                }
+                if ui.add(theme::outline("Формулы…")).clicked() {
+                    self.open_editor();
                 }
                 if ui.add(theme::action("Копировать")).clicked() {
                     self.copy_report(ctx);
@@ -982,6 +1400,137 @@ impl BreadState {
 
 // ── элементы ───────────────────────────────────────────────────────────────
 
+fn editor_caption(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).size(10.5).color(TEXT_FAINT));
+}
+
+fn formula_editor(
+    ui: &mut Ui,
+    formulas: &mut [FormulaDraft],
+    action: &mut Option<EditorAction>,
+) {
+    theme::faint(
+        ui,
+        "ID это короткое имя переменной в выражениях. Порядок строк не важен: программа сама определит зависимости.",
+    );
+    ui.add_space(8.0);
+    if formulas.is_empty() {
+        theme::faint(ui, "Пока нет формул. Добавьте первую.");
+    }
+    for (index, formula) in formulas.iter_mut().enumerate() {
+        egui::Frame::NONE
+            .fill(theme::FIELD)
+            .stroke(Stroke::new(1.0, FIELD_BORDER))
+            .corner_radius(RADIUS_SM)
+            .inner_margin(10)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        editor_caption(ui, "ID");
+                        ui.add(TextEdit::singleline(&mut formula.id).desired_width(78.0));
+                    });
+                    ui.vertical(|ui| {
+                        editor_caption(ui, "Название");
+                        ui.add(TextEdit::singleline(&mut formula.title).desired_width(210.0));
+                    });
+                    ui.vertical(|ui| {
+                        editor_caption(ui, "Единица");
+                        ui.add(TextEdit::singleline(&mut formula.unit).desired_width(62.0));
+                    });
+                    ui.vertical(|ui| {
+                        editor_caption(ui, "Группа");
+                        ui.add(TextEdit::singleline(&mut formula.group).desired_width(120.0));
+                    });
+                    ui.vertical(|ui| {
+                        editor_caption(ui, "Итог");
+                        ui.checkbox(&mut formula.is_final, "");
+                    });
+                    if ui
+                        .add(egui::Button::new(RichText::new("×").color(TEXT_FAINT)).frame(false))
+                        .on_hover_text("Удалить формулу")
+                        .clicked()
+                    {
+                        *action = Some(EditorAction::RemoveFormula(index));
+                    }
+                });
+                editor_caption(ui, "Выражение");
+                ui.add(
+                    TextEdit::singleline(&mut formula.expr)
+                        .hint_text("например, Mc * 0.95")
+                        .desired_width(f32::INFINITY)
+                        .font(egui::TextStyle::Monospace),
+                );
+            });
+        ui.add_space(4.0);
+    }
+    ui.add_space(4.0);
+    if ui.add(theme::outline("+ Формула")).clicked() {
+        *action = Some(EditorAction::AddFormula);
+    }
+}
+
+fn param_editor(ui: &mut Ui, params: &mut [ParamDraft], action: &mut Option<EditorAction>) {
+    theme::faint(
+        ui,
+        "Параметры это числовые значения, которые можно менять перед расчётом.",
+    );
+    ui.add_space(8.0);
+    if params.is_empty() {
+        theme::faint(ui, "Пока нет параметров. Добавьте первый.");
+    }
+    for (index, param) in params.iter_mut().enumerate() {
+        egui::Frame::NONE
+            .fill(theme::FIELD)
+            .stroke(Stroke::new(1.0, FIELD_BORDER))
+            .corner_radius(RADIUS_SM)
+            .inner_margin(10)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        editor_caption(ui, "ID");
+                        ui.add(TextEdit::singleline(&mut param.id).desired_width(78.0));
+                    });
+                    ui.vertical(|ui| {
+                        editor_caption(ui, "Название");
+                        ui.add(TextEdit::singleline(&mut param.title).desired_width(220.0));
+                    });
+                    ui.vertical(|ui| {
+                        editor_caption(ui, "Единица");
+                        ui.add(TextEdit::singleline(&mut param.unit).desired_width(62.0));
+                    });
+                    ui.vertical(|ui| {
+                        editor_caption(ui, "Значение");
+                        ui.add(
+                            TextEdit::singleline(&mut param.value)
+                                .desired_width(80.0)
+                                .font(egui::TextStyle::Monospace),
+                        );
+                    });
+                    if ui
+                        .add(egui::Button::new(RichText::new("×").color(TEXT_FAINT)).frame(false))
+                        .on_hover_text("Удалить параметр")
+                        .clicked()
+                    {
+                        *action = Some(EditorAction::RemoveParam(index));
+                    }
+                });
+                editor_caption(ui, "Подсказка");
+                ui.add(
+                    TextEdit::singleline(&mut param.note)
+                        .hint_text("необязательно")
+                        .desired_width(f32::INFINITY),
+                );
+            });
+        ui.add_space(4.0);
+    }
+    ui.add_space(4.0);
+    if ui.add(theme::outline("+ Параметр")).clicked() {
+        *action = Some(EditorAction::AddParam);
+    }
+}
+
 fn cell_text(ui: &mut Ui, width: f32, align: Align2, text: &str, header: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 20.0), egui::Sense::hover());
     let color = if header { TEXT_FAINT } else { TEXT };
@@ -1105,6 +1654,36 @@ mod tests {
         document.parameters.insert("WtX".into(), value);
         let error = state.apply_document(document).unwrap_err();
         assert!(error.contains("отсутствует параметр"), "{error}");
+    }
+
+    #[test]
+    fn model_editor_roundtrips_default_model() {
+        let model = default_model();
+        let editor = ModelEditor::from_model(&model);
+        assert_eq!(editor.check().expect("модель корректна"), model);
+    }
+
+    #[test]
+    fn model_editor_rejects_broken_expression() {
+        let mut editor = ModelEditor::from_model(&default_model());
+        editor.formulas[0].expr = "1 +".into();
+        assert!(editor.check().is_err());
+    }
+
+    #[test]
+    fn model_editor_renders() {
+        let mut state = state_with_preset(0);
+        state.open_editor();
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1280.0, 820.0),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ctx| state.editor_ui(ctx));
+        output.drop_without_applying_deltas();
     }
 
     #[test]

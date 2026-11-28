@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bread_core::{store, Model};
 use eframe::egui;
 
 type DialogResult<T> = Result<Option<T>, String>;
@@ -44,6 +45,7 @@ pub enum Format {
     Text,
     Html,
     Json,
+    Model,
 }
 
 impl Format {
@@ -52,6 +54,7 @@ impl Format {
             Self::Text => "txt",
             Self::Html => "html",
             Self::Json => "json",
+            Self::Model => "cibaria",
         }
     }
 
@@ -60,8 +63,39 @@ impl Format {
             Self::Text => "Текстовый отчёт",
             Self::Html => "HTML-отчёт",
             Self::Json => "Рецептура",
+            Self::Model => "Модель Cibaria",
         };
         rfd::FileDialog::new().add_filter(description, &[self.extension()])
+    }
+
+    /// Сохраняет модель формул с резервной копией `.bak`.
+    pub fn save_model(self, prefix: &str, model: &Model) -> DialogResult<PathBuf> {
+        let Some(path) = self
+            .dialog()
+            .set_file_name(format!("{prefix}.{}", self.extension()))
+            .save_file()
+        else {
+            return Ok(None);
+        };
+        store::save(&path, model)
+            .map_err(|error| format!("Не удалось сохранить «{}»: {error}", path.display()))?;
+        Ok(Some(path))
+    }
+
+    /// Открывает модель формул Cibaria. Старые `.txt` тоже принимаются.
+    pub fn open_model(self) -> DialogResult<Model> {
+        let Some(path) = self
+            .dialog()
+            .add_filter("Старая модель", &["txt"])
+            .pick_file()
+        else {
+            return Ok(None);
+        };
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("Не удалось открыть «{}»: {error}", path.display()))?;
+        store::parse(&text)
+            .map(Some)
+            .map_err(|error| format!("{}: {error}", path.display()))
     }
 
     pub fn save(self, prefix: &str, bytes: impl AsRef<[u8]>) -> DialogResult<PathBuf> {
@@ -85,6 +119,16 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.as_file().sync_all()?;
     file.persist(path).map_err(|error| error.error)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_uses_cibaria_extension() {
+        assert_eq!(Format::Model.extension(), "cibaria");
+    }
 }
 
 fn timestamp() -> String {
