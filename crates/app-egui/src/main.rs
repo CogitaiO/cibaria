@@ -2,6 +2,8 @@
 //!
 //! Оболочка: вкладки режимов, нижняя строка состояния, экраны модулей.
 
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod amino;
 mod bread;
 mod files;
