@@ -59,6 +59,10 @@ cargo build --release -p cibaria   # target/release/cibaria, ~16 МБ
 удаляется. После пересборки release ярлык подхватывает новый бинарник
 автоматически (путь не меняется).
 
+Для Windows в GitHub Actions есть `windows-release.yml`: он собирает
+`cibaria.exe` под x86_64 Windows 10/11 и прикрепляет zip к релизу с тегом
+`v*`. Windows 7 текущей связкой Rust/eframe официально не поддерживается.
+
 ## Паритет с Go-версией BreadCalc
 
 - Эталонные расчёты пяти примеров воспроизводятся с точностью 1e-9.
