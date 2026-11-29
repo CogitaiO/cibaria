@@ -1093,6 +1093,7 @@ dependencies = [
  "amino-core",
  "bread-core",
  "eframe",
+ "embed-resource",
  "rfd",
  "serde",
  "serde_json",

@@ -240,4 +240,57 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn windows_icon_contains_required_sizes() {
+        const ICO: &[u8] = include_bytes!("../../../assets/icon.ico");
+        assert!(ICO.len() >= 6, "ICO-файл слишком короткий");
+        assert_eq!(
+            u16::from_le_bytes([ICO[0], ICO[1]]),
+            0,
+            "reserved должен быть 0"
+        );
+        assert_eq!(u16::from_le_bytes([ICO[2], ICO[3]]), 1, "тип ICO");
+        let count = u16::from_le_bytes([ICO[4], ICO[5]]) as usize;
+        assert!(count >= 4, "нужно минимум 4 размера, найдено {count}");
+
+        let mut sizes = std::collections::BTreeSet::new();
+        for index in 0..count {
+            let entry = 6 + index * 16;
+            let width = if ICO[entry] == 0 {
+                256
+            } else {
+                u16::from(ICO[entry])
+            };
+            let height = if ICO[entry + 1] == 0 {
+                256
+            } else {
+                u16::from(ICO[entry + 1])
+            };
+            assert_eq!(width, height, "иконка должна быть квадратной");
+            let bytes = u32::from_le_bytes([
+                ICO[entry + 8],
+                ICO[entry + 9],
+                ICO[entry + 10],
+                ICO[entry + 11],
+            ]) as usize;
+            let offset = u32::from_le_bytes([
+                ICO[entry + 12],
+                ICO[entry + 13],
+                ICO[entry + 14],
+                ICO[entry + 15],
+            ]) as usize;
+            assert!(bytes > 0, "пустой кадр {width}×{height}");
+            assert!(
+                offset
+                    .checked_add(bytes)
+                    .is_some_and(|end| end <= ICO.len()),
+                "данные кадра {width}×{height} выходят за файл"
+            );
+            sizes.insert(width);
+        }
+        for size in [16, 32, 48, 256] {
+            assert!(sizes.contains(&size), "в ICO нет размера {size}");
+        }
+    }
 }

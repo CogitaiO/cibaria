@@ -57,8 +57,8 @@
 ## Запуск
 
 ```sh
-cargo test --workspace        # 144 теста: 9 core + 24 bread-core + 1 отчёты
-                              # + 6 gpui + 96 egui + 8 workspace-core
+cargo test --workspace        # 145 тестов: 9 core + 24 bread-core + 1 отчёты
+                              # + 6 gpui + 97 egui + 8 workspace-core
 cargo run -p cibaria       # основной интерфейс на egui
 cargo run -p cibaria-gpui  # запасной интерфейс на gpui
 ```
@@ -81,7 +81,11 @@ cargo build --release -p cibaria   # target/release/cibaria, ~16 МБ
 
 Для Windows в GitHub Actions есть `windows-release.yml`: он собирает
 `cibaria.exe` под x86_64 Windows 10/11 и прикрепляет zip к релизу с тегом
-`v*`. Windows 7 текущей связкой Rust/eframe официально не поддерживается.
+`v*`. Иконка и версия встраиваются в сам exe из `assets/icon.ico` через
+`crates/app-egui/build.rs` (только для target OS Windows; на Linux скрипт
+ничего не делает). Пересобрать иконку: `scripts/make-icon.sh`
+(16–256 px). Windows 7 текущей связкой Rust/eframe официально не
+поддерживается.
 
 ## Паритет с Go-версией BreadCalc
 

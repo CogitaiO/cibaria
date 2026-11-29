@@ -9,6 +9,9 @@ description = "Cibaria: КРАС/БЦ и BreadCalc на egui/eframe"
 name = "cibaria"
 path = "src/main.rs"
 
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies]
 amino-core = { workspace = true }
 bread-core = { workspace = true }
