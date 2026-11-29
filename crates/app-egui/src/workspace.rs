@@ -1,5 +1,6 @@
 //! Экран рабочей папки: вкладки расчётов, сохранение и общая модель.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
 
@@ -9,6 +10,7 @@ use workspace_core::{Calculation, DocumentEntry, DocumentKind, Workspace as Fold
 
 use crate::amino::AminoState;
 use crate::bread::BreadState;
+use crate::canvas::{self, Canvas, CanvasMode, CanvasUiState};
 use crate::icons::{self, Icon};
 use crate::motion;
 use crate::recipes::UserRecipes;
@@ -53,10 +55,25 @@ impl DocumentState {
         }
     }
 
+    fn key_result(&self) -> Option<String> {
+        match self {
+            Self::Amino(state) => state.key_result(),
+            Self::Bread(state) => state.key_result(),
+        }
+    }
+
     fn mark_clean(&mut self) {
         match self {
             Self::Amino(state) => state.mark_clean(),
             Self::Bread(state) => state.mark_clean(),
+        }
+    }
+
+    fn set_title(&mut self, title: impl Into<String>) {
+        let title = title.into();
+        match self {
+            Self::Amino(state) => state.set_title(title),
+            Self::Bread(state) => state.set_title(title),
         }
     }
 
@@ -79,12 +96,23 @@ struct TabClose {
     opened_at: Instant,
 }
 
+struct DocumentRename {
+    id: String,
+    name: String,
+    focus: bool,
+    opened_at: Instant,
+    error: Option<String>,
+}
+
 pub struct WorkspaceState {
     pub folder: Folder,
     pub documents: Vec<Document>,
     pub active: usize,
     pub model: Model,
     pub model_revision: u64,
+    canvas: Canvas,
+    canvas_ui: CanvasUiState,
+    closed_results: HashMap<String, Option<String>>,
     error: Option<String>,
     save_error: Option<String>,
     back_pending: bool,
@@ -98,6 +126,7 @@ pub struct WorkspaceState {
     rename_name: String,
     rename_focus: bool,
     rename_error: Option<String>,
+    document_rename: Option<DocumentRename>,
 }
 
 impl WorkspaceState {
@@ -123,6 +152,13 @@ impl WorkspaceState {
             };
             documents.push(Document { entry, state });
         }
+        let (mut canvas, found) = Canvas::load(&folder.root);
+        let canvas_changed = canvas.sync(&folder.manifest.documents);
+        if !found || canvas_changed {
+            // Ошибка записи не мешает открыть папку: раскладка останется
+            // в памяти и будет сохранена при первом изменении.
+            let _ = canvas.save(&folder.root);
+        }
         let active = 0;
         Ok(Self {
             folder,
@@ -130,6 +166,12 @@ impl WorkspaceState {
             active,
             model,
             model_revision: 0,
+            canvas,
+            canvas_ui: CanvasUiState {
+                needs_center: !found,
+                selected: None,
+            },
+            closed_results: HashMap::new(),
             error: None,
             save_error: None,
             back_pending: false,
@@ -143,6 +185,7 @@ impl WorkspaceState {
             rename_name: String::new(),
             rename_focus: false,
             rename_error: None,
+            document_rename: None,
         })
     }
 
@@ -208,6 +251,213 @@ impl WorkspaceState {
         self.error = Some(error);
     }
 
+    fn persist_canvas(&mut self) {
+        if let Err(error) = self.canvas.save(&self.folder.root) {
+            self.error = Some(format!("Не удалось сохранить полотно: {error}"));
+        }
+    }
+
+    fn sync_canvas(&mut self) {
+        if self.canvas.sync(&self.folder.manifest.documents) {
+            self.persist_canvas();
+        }
+    }
+
+    fn set_canvas_mode(&mut self, mode: CanvasMode) {
+        if self.canvas.view.mode == mode {
+            return;
+        }
+        self.canvas.view.mode = mode;
+        self.persist_canvas();
+    }
+
+    fn pin_cards(&self) -> Vec<canvas::PinCard> {
+        self.folder
+            .manifest
+            .documents
+            .iter()
+            .map(|entry| {
+                if let Some(document) = self
+                    .documents
+                    .iter()
+                    .find(|document| document.entry.id == entry.id)
+                {
+                    canvas::PinCard {
+                        id: entry.id.clone(),
+                        title: document.state.title(),
+                        kind: entry.kind,
+                        key_result: document.state.key_result(),
+                        dirty: document.state.is_dirty(),
+                        open: true,
+                    }
+                } else {
+                    canvas::PinCard {
+                        id: entry.id.clone(),
+                        title: entry.title.clone(),
+                        kind: entry.kind,
+                        key_result: self.closed_results.get(&entry.id).cloned().flatten(),
+                        dirty: false,
+                        open: false,
+                    }
+                }
+            })
+            .collect()
+    }
+
+    fn document_title(&self, id: &str) -> Option<String> {
+        if let Some(document) = self
+            .documents
+            .iter()
+            .find(|document| document.entry.id == id)
+        {
+            return Some(document.state.title());
+        }
+        self.folder
+            .manifest
+            .documents
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.title.clone())
+    }
+
+    fn begin_document_rename(&mut self, id: &str) {
+        let Some(name) = self.document_title(id) else {
+            return;
+        };
+        self.document_rename = Some(DocumentRename {
+            id: id.to_string(),
+            name,
+            focus: true,
+            opened_at: Instant::now(),
+            error: None,
+        });
+    }
+
+    fn title_taken(&self, id: &str, name: &str) -> bool {
+        let candidate = name.trim().to_lowercase();
+        self.folder
+            .manifest
+            .documents
+            .iter()
+            .any(|entry| entry.id != id && entry.title.trim().to_lowercase() == candidate)
+            || self.documents.iter().any(|document| {
+                document.entry.id != id && document.state.title().trim().to_lowercase() == candidate
+            })
+    }
+
+    /// Общее переименование для вкладки и пина. Имя хранится в документе,
+    /// поэтому `canvas.json` при переименовании не меняется.
+    fn rename_document(&mut self, id: &str, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Название расчёта не может быть пустым".into());
+        }
+        let current = self
+            .document_title(id)
+            .ok_or_else(|| "Расчёт не найден".to_string())?;
+        if current.trim() == name {
+            return Ok(());
+        }
+        if self.title_taken(id, name) {
+            return Err(format!("Расчёт с названием «{name}» уже есть в папке"));
+        }
+        if let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.entry.id == id)
+        {
+            let was_dirty = self.documents[index].state.is_dirty();
+            self.documents[index].state.set_title(name);
+            if was_dirty {
+                return Ok(());
+            }
+            return self.save_document(index);
+        }
+
+        let entry = self
+            .folder
+            .manifest
+            .documents
+            .iter()
+            .find(|entry| entry.id == id)
+            .cloned()
+            .ok_or_else(|| "Расчёт не найден".to_string())?;
+        let mut calculation = self.folder.read_document(&entry)?;
+        match &mut calculation {
+            Calculation::Amino(document) => document.name = name.to_string(),
+            Calculation::Bread(document) => document.name = name.to_string(),
+        }
+        self.folder.write_document(&entry, &calculation)?;
+        if let Some(entry) = self
+            .folder
+            .manifest
+            .documents
+            .iter_mut()
+            .find(|entry| entry.id == id)
+        {
+            entry.title = name.to_string();
+            entry.updated_at = now_secs();
+        }
+        self.folder.manifest.updated_at = now_secs();
+        self.folder.save_manifest()?;
+        Ok(())
+    }
+
+    fn apply_document_rename(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.document_rename.as_ref() else {
+            return;
+        };
+        let id = pending.id.clone();
+        let name = pending.name.clone();
+        match self.rename_document(&id, &name) {
+            Ok(()) => {
+                self.document_rename = None;
+                crate::toast::success(ctx, "Расчёт переименован");
+                ctx.request_repaint();
+            }
+            Err(error) => {
+                if let Some(pending) = &mut self.document_rename {
+                    pending.error = Some(error);
+                }
+            }
+        }
+    }
+
+    fn closed_key_result(&self, entry: &DocumentEntry) -> Option<String> {
+        let calculation = self.folder.read_document(entry).ok()?;
+        match calculation {
+            Calculation::Amino(document) => {
+                let result = amino_core::calculate(&document.to_input()).ok()?;
+                Some(canvas::amino_summary(&result))
+            }
+            Calculation::Bread(document) => {
+                let mut state = BreadState::with_model(self.model.clone());
+                state.apply_workspace_document(document).ok()?;
+                state.key_result()
+            }
+        }
+    }
+
+    fn open_document_by_id(&mut self, id: &str) -> Result<(), String> {
+        if let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.entry.id == id)
+        {
+            self.active = index;
+            return Ok(());
+        }
+        let entry = self
+            .folder
+            .manifest
+            .documents
+            .iter()
+            .find(|entry| entry.id == id)
+            .cloned()
+            .ok_or_else(|| "Расчёт не найден".to_string())?;
+        self.reopen_document(&entry)
+    }
+
     fn new_document(&mut self, kind: DocumentKind) {
         let entry = DocumentEntry::new(kind, kind.label());
         let mut state = match kind {
@@ -259,6 +509,7 @@ impl WorkspaceState {
         state.mark_clean();
         self.documents.push(Document { entry, state });
         self.active = self.documents.len() - 1;
+        self.sync_canvas();
     }
 
     fn sync_shared_model(&mut self) {
@@ -370,14 +621,21 @@ impl WorkspaceState {
             document.parameters.retain(|id, _| param_ids.contains(id));
             changed |= document.parameters.len() != before;
             for group in self.model.groups() {
-                if !document.groups.contains_key(&group) {
-                    document.groups.insert(group, false);
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    document.groups.entry(group)
+                {
+                    entry.insert(false);
                     changed = true;
                 }
             }
             let before = document.groups.len();
             document.groups.retain(|group, _| group_ids.contains(group));
             changed |= document.groups.len() != before;
+            let mut preview = BreadState::with_model(self.model.clone());
+            if preview.apply_workspace_document(document.clone()).is_ok() {
+                self.closed_results
+                    .insert(entry.id.clone(), preview.key_result());
+            }
             if changed {
                 self.folder
                     .write_document(&entry, &Calculation::Bread(document))?;
@@ -426,6 +684,7 @@ impl WorkspaceState {
         if index >= self.documents.len() {
             return;
         }
+        let entry = self.documents[index].entry.clone();
         self.documents.remove(index);
         if self.documents.is_empty() {
             self.active = 0;
@@ -434,6 +693,8 @@ impl WorkspaceState {
         } else if index == self.active {
             self.active = self.active.min(self.documents.len() - 1);
         }
+        let result = self.closed_key_result(&entry);
+        self.closed_results.insert(entry.id, result);
     }
 
     fn reopen_document(&mut self, entry: &DocumentEntry) -> Result<(), String> {
@@ -502,7 +763,8 @@ impl WorkspaceState {
             || self.close_pending
             || self.tab_close.is_some()
             || self.open_modal
-            || self.rename_pending;
+            || self.rename_pending
+            || self.document_rename.is_some();
         let (save, save_report, enter) = ctx.input(|input| {
             (
                 input.modifiers.command && input.key_pressed(egui::Key::S),
@@ -510,6 +772,26 @@ impl WorkspaceState {
                 input.key_pressed(egui::Key::Enter),
             )
         });
+        if !modal_open && self.canvas.view.mode == CanvasMode::Canvas {
+            // Ctrl+0 у egui сбрасывает масштаб интерфейса; на полотне
+            // забираем сочетание себе.
+            let reset_zoom = ctx.input_mut(|input| {
+                input.consume_shortcut(&egui::KeyboardShortcut::new(
+                    egui::Modifiers::COMMAND,
+                    egui::Key::Num0,
+                ))
+            });
+            if reset_zoom {
+                self.canvas.view.zoom = 1.0;
+                self.canvas_ui.needs_center = true;
+                ctx.request_repaint();
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::F2)) {
+                if let Some(id) = self.canvas_ui.selected.clone() {
+                    self.begin_document_rename(&id);
+                }
+            }
+        }
         // Пока открыт диалог, глобальные Ctrl+S/Enter не трогают расчёт
         // за его спиной.
         if save_report && !modal_open {
@@ -526,7 +808,7 @@ impl WorkspaceState {
             if !self.documents.is_empty() {
                 self.save_active(ctx);
             }
-        } else if enter && !modal_open {
+        } else if enter && !modal_open && self.canvas.view.mode == CanvasMode::Tabs {
             match self
                 .documents
                 .get_mut(self.active)
@@ -544,6 +826,9 @@ impl WorkspaceState {
         let mut save_clicked = false;
         let mut close_tab_request = None;
         let mut reopen: Option<DocumentEntry> = None;
+        let mut switch_mode = None;
+        let mut rename_tab = None;
+        let compact = ui.max_rect().width() < 1060.0;
 
         egui::Panel::top("workspace-top")
             .exact_size(108.0)
@@ -584,7 +869,7 @@ impl WorkspaceState {
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         theme::theme_menu(ui);
-                        let entries: Vec<(DocumentEntry, Option<usize>)> = self
+                        let entries: Vec<(DocumentEntry, Option<usize>, String)> = self
                             .folder
                             .manifest
                             .documents
@@ -594,7 +879,11 @@ impl WorkspaceState {
                                     .documents
                                     .iter()
                                     .position(|document| document.entry.id == entry.id);
-                                (entry.clone(), open)
+                                let title = open.map_or_else(
+                                    || entry.title.clone(),
+                                    |index| self.documents[index].state.title(),
+                                );
+                                (entry.clone(), open, title)
                             })
                             .collect();
                         ui.menu_button("Все расчёты", |ui| {
@@ -602,11 +891,11 @@ impl WorkspaceState {
                             if entries.is_empty() {
                                 theme::faint(ui, "В папке пока нет расчётов");
                             }
-                            for (entry, open) in &entries {
+                            for (entry, open, title) in &entries {
                                 let label = if open.is_some() {
-                                    entry.title.clone()
+                                    title.clone()
                                 } else {
-                                    format!("{} · закрыт", entry.title)
+                                    format!("{title} · закрыт")
                                 };
                                 let selected = open.is_some_and(|index| index == self.active);
                                 if ui.selectable_label(selected, label).clicked() {
@@ -631,6 +920,10 @@ impl WorkspaceState {
                             .clicked()
                         {
                             save_clicked = true;
+                        }
+                        if let Some(mode) = canvas::mode_toggle(ui, self.canvas.view.mode, compact)
+                        {
+                            switch_mode = Some(mode);
                         }
                     });
                 });
@@ -662,12 +955,20 @@ impl WorkspaceState {
                                 if index == self.active {
                                     selected_rect = Some((tab.rect, document.state.mode()));
                                 }
-                                if tab.close_visible && tab.close.clicked() {
+                                if (tab.close_visible && tab.close.clicked())
+                                    || tab.response.clicked_by(egui::PointerButton::Middle)
+                                {
                                     close_tab_request = Some(index);
-                                } else if tab.response.clicked_by(egui::PointerButton::Middle) {
-                                    close_tab_request = Some(index);
+                                } else if tab.response.double_clicked() {
+                                    rename_tab = Some(index);
+                                    if self.canvas.view.mode == CanvasMode::Canvas {
+                                        switch_mode = Some(CanvasMode::Tabs);
+                                    }
                                 } else if tab.response.clicked() {
                                     activate = Some(index);
+                                    if self.canvas.view.mode == CanvasMode::Canvas {
+                                        switch_mode = Some(CanvasMode::Tabs);
+                                    }
                                 }
                             }
                             let plus = ui.add(
@@ -721,14 +1022,15 @@ impl WorkspaceState {
             .frame(theme::chrome_frame())
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    let hint = match self.documents.get(self.active).map(|d| d.state.kind()) {
-                        Some(DocumentKind::Amino) => {
-                            "Ctrl+S: сохранить · Ctrl+Shift+S: отчёт · Enter: пересчёт · Tab: переходы"
+                    let hint = if self.canvas.view.mode == CanvasMode::Canvas {
+                        "Ctrl+колесо: масштаб · Ctrl+0: 100 % · F2: переименовать · Tab: переходы"
+                    } else {
+                        match self.documents.get(self.active).map(|d| d.state.kind()) {
+                            Some(DocumentKind::Amino) | Some(DocumentKind::Bread) => {
+                                "Ctrl+S: сохранить · Ctrl+Shift+S: отчёт · Enter: пересчёт · Tab: переходы"
+                            }
+                            None => "Создайте первый расчёт в этой папке",
                         }
-                        Some(DocumentKind::Bread) => {
-                            "Ctrl+S: сохранить · Ctrl+Shift+S: отчёт · Enter: пересчёт · Tab: переходы"
-                        }
-                        None => "Создайте первый расчёт в этой папке",
                     };
                     ui.label(RichText::new(hint).font(theme::ui(11.5, 400)).color(TEXT_FAINT));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -743,11 +1045,14 @@ impl WorkspaceState {
                 });
             });
 
+        let mut canvas_action = None;
         egui::Frame::NONE
             .fill(theme::CANVAS.resolve())
             .inner_margin(0)
             .show(ui, |ui| {
-                if self.documents.get(self.active).is_some() {
+                if self.canvas.view.mode == CanvasMode::Canvas {
+                    canvas_action = Some(self.canvas_ui(ui));
+                } else if self.documents.get(self.active).is_some() {
                     match &mut self.documents[self.active].state {
                         DocumentState::Amino(state) => state.ui(ui, ctx, recipes),
                         DocumentState::Bread(state) => state.ui(ui, ctx, recipes),
@@ -762,8 +1067,38 @@ impl WorkspaceState {
                 return WorkspaceAction::Back;
             }
         }
+        if let Some(mode) = switch_mode {
+            self.set_canvas_mode(mode);
+            ctx.request_repaint();
+        }
+        if let Some(result) = canvas_action {
+            match result.action {
+                canvas::CanvasAction::None => {}
+                canvas::CanvasAction::Open(id) => match self.open_document_by_id(&id) {
+                    Ok(()) => {
+                        self.set_canvas_mode(CanvasMode::Tabs);
+                        crate::toast::success(ctx, "Расчёт открыт");
+                        ctx.request_repaint();
+                    }
+                    Err(error) => self.report_error(ctx, error),
+                },
+                canvas::CanvasAction::Rename(id) => self.begin_document_rename(&id),
+            }
+        }
+        if let Some(index) = rename_tab {
+            if let Some(id) = self
+                .documents
+                .get(index)
+                .map(|document| document.entry.id.clone())
+            {
+                self.begin_document_rename(&id);
+            }
+        }
         if let Some(index) = activate {
             self.active = index;
+            if self.canvas.view.mode == CanvasMode::Canvas {
+                self.set_canvas_mode(CanvasMode::Tabs);
+            }
         }
         if let Some(index) = close_tab_request {
             self.request_close_tab(index, ctx);
@@ -773,12 +1108,14 @@ impl WorkspaceState {
         }
         if let Some(kind) = new_kind.take() {
             self.new_document(kind);
+            self.set_canvas_mode(CanvasMode::Tabs);
             crate::toast::success(ctx, "Расчёт создан");
             ctx.request_repaint();
         }
         if let Some(entry) = reopen {
             match self.reopen_document(&entry) {
                 Ok(()) => {
+                    self.set_canvas_mode(CanvasMode::Tabs);
                     crate::toast::success(ctx, "Расчёт открыт");
                     ctx.request_repaint();
                 }
@@ -804,6 +1141,9 @@ impl WorkspaceState {
         }
         if self.rename_pending {
             self.rename_ui(ctx);
+        }
+        if self.document_rename.is_some() {
+            self.document_rename_ui(ctx);
         }
         WorkspaceAction::None
     }
@@ -1133,6 +1473,84 @@ impl WorkspaceState {
             self.rename_focus = false;
             self.rename_error = None;
         }
+    }
+
+    fn document_rename_ui(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.document_rename.as_ref() else {
+            return;
+        };
+        let progress = theme::overlay_progress(pending.opened_at);
+        if progress < 1.0 {
+            ctx.request_repaint();
+        }
+        let mut name = pending.name.clone();
+        let mut focus = pending.focus;
+        let error = pending.error.clone();
+        let mut save = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::unique("rename-calculation-modal"))
+            .frame(theme::modal_frame())
+            .backdrop_color(Color32::from_black_alpha(150))
+            .show(ctx, |ui| {
+                ui.set_width(470.0);
+                ui.set_opacity(progress);
+                ui.add_space((1.0 - progress) * 8.0);
+                ui.label(RichText::new("Переименовать расчёт").font(theme::display(24.0)));
+                ui.add_space(6.0);
+                theme::faint(
+                    ui,
+                    "Имя хранится в документе и сразу обновляет вкладку и пин.",
+                );
+                ui.add_space(10.0);
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut name)
+                        .id(egui::Id::unique("rename-calculation-input"))
+                        .hint_text("Например, Горох")
+                        .desired_width(f32::INFINITY),
+                );
+                if focus {
+                    response.request_focus();
+                    focus = false;
+                }
+                if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    save = true;
+                }
+                if let Some(error) = &error {
+                    ui.add_space(8.0);
+                    theme::error_banner(ui, error);
+                }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if ui.add(theme::primary("Сохранить")).clicked() {
+                        save = true;
+                    }
+                    if ui.add(theme::action("Отмена")).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if modal.should_close() {
+            cancel = true;
+        }
+        if let Some(pending) = &mut self.document_rename {
+            pending.name = name;
+            pending.focus = focus;
+        }
+        if save {
+            self.apply_document_rename(ctx);
+        }
+        if cancel {
+            self.document_rename = None;
+        }
+    }
+
+    fn canvas_ui(&mut self, ui: &mut Ui) -> canvas::CanvasResult {
+        let cards = self.pin_cards();
+        let result = canvas::ui(ui, &mut self.canvas, &mut self.canvas_ui, &cards);
+        if result.changed {
+            self.persist_canvas();
+        }
+        result
     }
 
     fn open_modal_ui(&mut self, ctx: &egui::Context) {
@@ -1536,5 +1954,263 @@ mod tests {
         assert_eq!(state.model_revision(), 7);
         assert!(state.model().find_param("Kz").is_some());
         assert!(state.is_dirty());
+    }
+
+    #[test]
+    fn new_document_gets_pin_on_canvas() {
+        let root = temp_dir("canvas-new-pin");
+        Folder::init(&root, "Полотно", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        assert!(workspace.canvas.pins.is_empty());
+
+        workspace.new_document(DocumentKind::Amino);
+        workspace.new_document(DocumentKind::Bread);
+        assert_eq!(workspace.canvas.pins.len(), 2);
+        let amino_id = workspace.documents[0].entry.id.clone();
+        assert!(workspace
+            .canvas
+            .pins
+            .iter()
+            .any(|pin| pin.document_id == amino_id));
+        assert!(root.join(canvas::CANVAS_FILE).exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rename_open_clean_calculation_saves_immediately() {
+        let root = temp_dir("rename-open-clean");
+        Folder::init(&root, "Имена", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.new_document(DocumentKind::Amino);
+        let id = workspace.documents[0].entry.id.clone();
+        assert!(!workspace.documents[0].state.is_dirty());
+
+        workspace
+            .rename_document(&id, "Горох лабораторный")
+            .unwrap();
+        assert_eq!(workspace.documents[0].state.title(), "Горох лабораторный");
+        assert!(!workspace.documents[0].state.is_dirty());
+
+        let entry = workspace.documents[0].entry.clone();
+        let Calculation::Amino(document) = workspace.folder.read_document(&entry).unwrap() else {
+            panic!("ожидался КРАС/БЦ");
+        };
+        assert_eq!(document.name, "Горох лабораторный");
+        assert_eq!(entry.title, "Горох лабораторный");
+        assert_eq!(
+            workspace
+                .folder
+                .manifest
+                .documents
+                .iter()
+                .find(|entry| entry.id == id)
+                .unwrap()
+                .title,
+            "Горох лабораторный"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rename_open_dirty_calculation_waits_for_save() {
+        let root = temp_dir("rename-open-dirty");
+        Folder::init(&root, "Черновик", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.new_document(DocumentKind::Amino);
+        let id = workspace.documents[0].entry.id.clone();
+        let DocumentState::Amino(state) = &mut workspace.documents[0].state else {
+            panic!("ожидался КРАС/БЦ");
+        };
+        state.set_title("Черновик");
+        assert!(workspace.documents[0].state.is_dirty());
+
+        workspace.rename_document(&id, "Горох черновой").unwrap();
+        assert_eq!(workspace.documents[0].state.title(), "Горох черновой");
+        assert!(workspace.documents[0].state.is_dirty());
+
+        let entry = workspace.documents[0].entry.clone();
+        let Calculation::Amino(document) = workspace.folder.read_document(&entry).unwrap() else {
+            panic!("ожидался КРАС/БЦ");
+        };
+        assert_eq!(document.name, "Горох", "файл ждёт Ctrl+S");
+
+        workspace.save_document(0).unwrap();
+        assert!(!workspace.documents[0].state.is_dirty());
+        let entry = workspace.documents[0].entry.clone();
+        let Calculation::Amino(document) = workspace.folder.read_document(&entry).unwrap() else {
+            panic!("ожидался КРАС/БЦ");
+        };
+        assert_eq!(document.name, "Горох черновой");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rename_closed_calculation_updates_file_and_manifest() {
+        let root = temp_dir("rename-closed");
+        Folder::init(&root, "Закрытые", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.new_document(DocumentKind::Bread);
+        let id = workspace.documents[0].entry.id.clone();
+        let entry = workspace.documents[0].entry.clone();
+        workspace.remove_open(0);
+        assert!(workspace.documents.is_empty());
+        let cards = workspace.pin_cards();
+        assert_eq!(cards.len(), 1);
+        assert!(!cards[0].open);
+        assert!(cards[0].key_result.is_some(), "результат закрытого расчёта");
+
+        workspace
+            .rename_document(&id, "Закрытая рецептура")
+            .unwrap();
+        let Calculation::Bread(document) = workspace.folder.read_document(&entry).unwrap() else {
+            panic!("ожидался BreadCalc");
+        };
+        assert_eq!(document.name, "Закрытая рецептура");
+        assert_eq!(
+            workspace
+                .folder
+                .manifest
+                .documents
+                .iter()
+                .find(|entry| entry.id == id)
+                .unwrap()
+                .title,
+            "Закрытая рецептура"
+        );
+
+        let reopened = WorkspaceState::open(&root).unwrap();
+        assert!(reopened
+            .documents
+            .iter()
+            .any(|document| document.state.title() == "Закрытая рецептура"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rename_rejects_empty_and_duplicate_names() {
+        let root = temp_dir("rename-invalid");
+        Folder::init(&root, "Ошибки имён", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.new_document(DocumentKind::Amino);
+        workspace.new_document(DocumentKind::Bread);
+        let first = workspace.documents[0].state.title();
+        let second_id = workspace.documents[1].entry.id.clone();
+        let second_title = workspace.documents[1].state.title();
+
+        let error = workspace.rename_document(&second_id, "   ").unwrap_err();
+        assert!(error.contains("пустым"), "{error}");
+        let error = workspace.rename_document(&second_id, &first).unwrap_err();
+        assert!(error.contains("уже есть"), "{error}");
+        let error = workspace
+            .rename_document(&second_id, &first.to_uppercase())
+            .unwrap_err();
+        assert!(error.contains("уже есть"), "{error}");
+        assert_eq!(workspace.documents[1].state.title(), second_title);
+        assert!(
+            workspace.rename_document(&second_id, &second_title).is_ok(),
+            "переименование в собственное имя — no-op"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn canvas_ui_smoke_runs_and_persists() {
+        let root = temp_dir("canvas-ui");
+        Folder::init(&root, "Полотно", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.new_document(DocumentKind::Amino);
+        workspace.new_document(DocumentKind::Bread);
+        workspace.canvas.view.mode = CanvasMode::Canvas;
+
+        let mut recipes = UserRecipes::default();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1280.0, 820.0),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            let _ = workspace.ui(ui, &ctx, &mut recipes);
+        });
+        output.drop_without_applying_deltas();
+
+        assert_eq!(workspace.canvas.view.mode, CanvasMode::Canvas);
+        assert_eq!(workspace.canvas.pins.len(), 2);
+        let (saved, found) = Canvas::load(&root);
+        assert!(found, "canvas.json записан");
+        assert_eq!(saved.pins.len(), 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn canvas_pin_opens_closed_document() {
+        let root = temp_dir("canvas-reopen");
+        Folder::init(&root, "Пины", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.new_document(DocumentKind::Amino);
+        let id = workspace.documents[0].entry.id.clone();
+        workspace.remove_open(0);
+        assert!(workspace.documents.is_empty());
+
+        workspace.open_document_by_id(&id).unwrap();
+        assert_eq!(workspace.documents.len(), 1);
+        assert_eq!(workspace.active, 0);
+        assert_eq!(workspace.documents[0].entry.id, id);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn canvas_ctrl_zero_resets_zoom_and_centers() {
+        let root = temp_dir("canvas-ctrl-zero");
+        Folder::init(&root, "Масштаб", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.new_document(DocumentKind::Amino);
+        workspace.canvas.view.mode = CanvasMode::Canvas;
+        workspace.canvas.view.zoom = 1.8;
+        workspace.canvas.view.pan_x = 0.0;
+        workspace.canvas.view.pan_y = 0.0;
+
+        let mut recipes = UserRecipes::default();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let modifiers = egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1280.0, 820.0),
+            )),
+            events: vec![
+                egui::Event::ModifiersChanged(modifiers),
+                egui::Event::Key {
+                    key: egui::Key::Num0,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+            ],
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            let _ = workspace.ui(ui, &ctx, &mut recipes);
+        });
+        output.drop_without_applying_deltas();
+
+        assert_eq!(workspace.canvas.view.zoom, 1.0);
+        assert_ne!(workspace.canvas.view.pan_x, 0.0, "содержимое центрировано");
+        let (saved, found) = Canvas::load(&root);
+        assert!(found);
+        assert_eq!(saved.view.zoom, 1.0);
+        assert_eq!(saved.view.pan_x, workspace.canvas.view.pan_x);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

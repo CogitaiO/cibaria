@@ -23,6 +23,9 @@ pub enum Icon {
     Search,
     Molecule,
     Wheat,
+    Pin,
+    Tabs,
+    Reset,
     Check,
     Info,
     Alert,
@@ -155,6 +158,39 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(8.0, 5.2), (8.0, 3.0)]);
             line(&[(8.0, 5.0), (6.8, 3.2)]);
             line(&[(8.0, 5.0), (9.2, 3.2)]);
+        }
+        Icon::Pin => {
+            // Канцелярская кнопка: шляпка, юбка и игла.
+            segment((6.0, 2.6), (10.0, 2.6));
+            segment((6.0, 2.6), (6.8, 6.0));
+            segment((10.0, 2.6), (9.2, 6.0));
+            segment((5.0, 6.0), (11.0, 6.0));
+            segment((8.0, 6.0), (8.0, 12.8));
+            segment((6.8, 12.8), (9.2, 12.8));
+        }
+        Icon::Tabs => {
+            line(&[
+                (2.5, 5.2),
+                (10.6, 5.2),
+                (10.6, 13.2),
+                (2.5, 13.2),
+                (2.5, 5.2),
+            ]);
+            line(&[(5.2, 2.8), (13.5, 2.8), (13.5, 10.6)]);
+        }
+        Icon::Reset => {
+            let start = -0.55_f32;
+            let sweep = std::f32::consts::TAU * 0.78;
+            let points: Vec<(f32, f32)> = (0..=20)
+                .map(|index| {
+                    let angle = start + sweep * index as f32 / 20.0;
+                    (8.0 + 4.4 * angle.cos(), 8.0 + 4.4 * angle.sin())
+                })
+                .collect();
+            line(&points);
+            let tip = (8.0 + 4.4 * start.cos(), 8.0 + 4.4 * start.sin());
+            segment(tip, (tip.0 - 2.1, tip.1 - 0.2));
+            segment(tip, (tip.0 - 0.2, tip.1 + 2.1));
         }
         Icon::Check => line(&[(3.0, 8.4), (6.5, 11.8), (13.0, 4.2)]),
         Icon::Info => {

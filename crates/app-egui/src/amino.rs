@@ -167,6 +167,11 @@ impl AminoState {
         self.dirty
     }
 
+    /// Короткая строка результата для пина на полотне.
+    pub fn key_result(&self) -> Option<String> {
+        self.result.as_ref().map(crate::canvas::amino_summary)
+    }
+
     pub fn mark_clean(&mut self) {
         self.dirty = false;
     }

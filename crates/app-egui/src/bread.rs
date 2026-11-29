@@ -762,6 +762,13 @@ impl BreadState {
         self.dirty
     }
 
+    /// Короткая строка результата для пина на полотне.
+    pub fn key_result(&self) -> Option<String> {
+        self.outcome
+            .as_ref()
+            .and_then(|outcome| crate::canvas::bread_summary(&outcome.result))
+    }
+
     pub fn mark_clean(&mut self) {
         self.dirty = false;
     }

@@ -8,6 +8,7 @@
 mod about;
 mod amino;
 mod bread;
+mod canvas;
 mod files;
 mod hub;
 mod icons;
