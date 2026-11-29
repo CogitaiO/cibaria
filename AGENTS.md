@@ -133,10 +133,14 @@ cargo fmt -p cibaria
 - **Calculation / document** (расчёт): one Amino or BreadCalc document stored under
   `calculations/` and indexed by the manifest.
 - **Tab** (вкладка): an open calculation in the workspace UI.
-- **Pin** (пин): planned canvas card representing a calculation; its title is the
+- **Pin** (пин): canvas card representing a calculation; its title is the
   calculation title, not a separate label.
-- **Canvas** (полотно): planned visual board inside one workspace folder.
-- **Group** (группа): planned visual frame on the canvas, not a directory.
+- **Canvas** (полотно): visual board inside one workspace folder; pan, zoom and
+  layout live in `canvas.json`.
+- **Group** (группа): visual frame on the canvas, not a directory; dragging its
+  header moves the pins assigned to it. Groups do not nest.
+- **Edge / note** (связь-заметка): dashed line with a note between two pins; it is
+  never data flow and never affects calculations.
 - **Method** (метод): planned user-defined formula set.
 
 Renaming a tab renames the calculation/document. It does not rename the workspace
@@ -178,6 +182,11 @@ Report format:
   and validate it.
 - Search/filter state is in memory and is not persisted.
 - `crates/app` (GPUI) is a backup, not the release; do not “fix” it unless asked.
+- `canvas.json` is version 2: read v1 and v2, but never rewrite the file on open;
+  only an explicit canvas edit (drag, resize, create, rename, note change, Ctrl+0)
+  persists it.
+- Groups are visual frames and edges are notes: neither may affect calculations,
+  formulas, or document data.
 - `docs/` is untracked; never add, modify, or delete it as part of a code task.
 
 ## 12. Current State
@@ -188,6 +197,7 @@ shipped features.
 - Package A (atmosphere/fonts/tabs) is already in the repo.
 - Package B (radar/mass flow/sparkline) is already in the repo.
 - Folder rename and collapsible examples are already in the repo.
+- Canvas groups and note-edges are already in the repo.
 - Do not redo these; build on them.
 - Do not quote a test count from this guide. Run `cargo test --workspace` and report
   the current count.

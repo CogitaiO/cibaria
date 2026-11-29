@@ -105,6 +105,10 @@ struct Palette {
     card_top_highlight: Color32,
     card_bottom_shade: Color32,
     card_shadow: Color32,
+    group_fill: Color32,
+    group_header: Color32,
+    group_border: Color32,
+    edge: Color32,
 }
 
 const fn rgb(hex: u32) -> Color32 {
@@ -138,6 +142,10 @@ const SOFT_DARK: Palette = Palette {
     card_top_highlight: Color32::from_rgba_unmultiplied_const(255, 255, 255, 10),
     card_bottom_shade: Color32::from_black_alpha(28),
     card_shadow: Color32::from_black_alpha(38),
+    group_fill: rgb(0x2E2E38),
+    group_header: rgb(0x33333E),
+    group_border: rgb(0x78788C),
+    edge: rgb(0x8E8EA0),
 };
 
 const BLACK: Palette = Palette {
@@ -167,6 +175,10 @@ const BLACK: Palette = Palette {
     card_top_highlight: Color32::from_rgba_unmultiplied_const(255, 255, 255, 12),
     card_bottom_shade: Color32::from_black_alpha(40),
     card_shadow: Color32::from_black_alpha(55),
+    group_fill: rgb(0x101014),
+    group_header: rgb(0x16161C),
+    group_border: rgb(0x606078),
+    edge: rgb(0x7A7A8E),
 };
 
 #[derive(Clone, Copy)]
@@ -285,6 +297,10 @@ const WARM: Palette = Palette {
     card_top_highlight: Color32::from_rgba_unmultiplied_const(255, 255, 255, 9),
     card_bottom_shade: Color32::from_black_alpha(28),
     card_shadow: Color32::from_black_alpha(36),
+    group_fill: rgb(0x201A15),
+    group_header: rgb(0x261F19),
+    group_border: rgb(0x7A644E),
+    edge: rgb(0x9C846D),
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -315,6 +331,10 @@ enum Token {
     CardTopHighlight,
     CardBottomShade,
     CardShadow,
+    GroupFill,
+    GroupHeader,
+    GroupBorder,
+    Edge,
 }
 
 impl Palette {
@@ -346,6 +366,10 @@ impl Palette {
             Token::CardTopHighlight => self.card_top_highlight,
             Token::CardBottomShade => self.card_bottom_shade,
             Token::CardShadow => self.card_shadow,
+            Token::GroupFill => self.group_fill,
+            Token::GroupHeader => self.group_header,
+            Token::GroupBorder => self.group_border,
+            Token::Edge => self.edge,
         }
     }
 }
@@ -414,6 +438,14 @@ pub const WARNING_BG: ThemeColor = ThemeColor(Token::WarningBg);
 pub const CARD_TOP_HIGHLIGHT: ThemeColor = ThemeColor(Token::CardTopHighlight);
 pub const CARD_BOTTOM_SHADE: ThemeColor = ThemeColor(Token::CardBottomShade);
 pub const CARD_SHADOW: ThemeColor = ThemeColor(Token::CardShadow);
+/// Подложка группы на полотне: чуть светлее фона, темнее карточки.
+pub const GROUP_FILL: ThemeColor = ThemeColor(Token::GroupFill);
+/// Шапка группы, за которую её перетаскивают.
+pub const GROUP_HEADER: ThemeColor = ThemeColor(Token::GroupHeader);
+/// Обводка рамки группы.
+pub const GROUP_BORDER: ThemeColor = ThemeColor(Token::GroupBorder);
+/// Пунктир связи-заметки.
+pub const EDGE_COLOR: ThemeColor = ThemeColor(Token::Edge);
 
 // ── Типографика ─────────────────────────────────────────────────────────────
 
@@ -1992,6 +2024,29 @@ mod tests {
             assert!(contrast(p.danger, p.card) >= 4.5, "{theme:?}");
             assert!(contrast(p.danger, p.hover) >= 4.5, "{theme:?}");
             assert!(contrast(p.warning, p.warning_bg) >= 4.5, "{theme:?}");
+        }
+    }
+
+    #[test]
+    fn group_and_edge_colors_hold_contrast() {
+        for theme in Theme::ALL {
+            let p = theme.palette();
+            assert!(
+                contrast(p.text, p.group_header) >= 4.5,
+                "{theme:?}: название группы на шапке"
+            );
+            assert!(
+                contrast(p.group_border, p.canvas) >= 3.0,
+                "{theme:?}: обводка группы на фоне полотна"
+            );
+            assert!(
+                contrast(p.group_border, p.group_fill) >= 3.0,
+                "{theme:?}: обводка группы на её подложке"
+            );
+            assert!(
+                contrast(p.edge, p.canvas) >= 4.5,
+                "{theme:?}: линия связи на фоне полотна"
+            );
         }
     }
 

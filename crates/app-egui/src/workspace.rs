@@ -152,12 +152,9 @@ impl WorkspaceState {
             documents.push(Document { entry, state });
         }
         let (mut canvas, found) = Canvas::load(&folder.root);
-        let canvas_changed = canvas.sync(&folder.manifest.documents);
-        if !found || canvas_changed {
-            // Ошибка записи не мешает открыть папку: раскладка останется
-            // в памяти и будет сохранена при первом изменении.
-            let _ = canvas.save(&folder.root);
-        }
+        // Раскладка чистится в памяти; файл не перезаписывается до первого
+        // явного изменения полотна (v1 и повреждённый canvas остаются как есть).
+        canvas.sync(&folder.manifest.documents);
         let active = 0;
         Ok(Self {
             folder,
@@ -166,10 +163,7 @@ impl WorkspaceState {
             model,
             model_revision: 0,
             canvas,
-            canvas_ui: CanvasUiState {
-                needs_center: !found,
-                selected: None,
-            },
+            canvas_ui: CanvasUiState::new(!found),
             closed_results: HashMap::new(),
             error: None,
             save_error: None,
@@ -763,7 +757,8 @@ impl WorkspaceState {
             || self.tab_close.is_some()
             || self.open_modal
             || self.rename_pending
-            || self.document_rename.is_some();
+            || self.document_rename.is_some()
+            || self.canvas_ui.modal_open();
         let (save, save_report, enter) = ctx.input(|input| {
             (
                 input.modifiers.command && input.key_pressed(egui::Key::S),
@@ -782,11 +777,11 @@ impl WorkspaceState {
             });
             if reset_zoom {
                 self.canvas.view.zoom = 1.0;
-                self.canvas_ui.needs_center = true;
+                self.canvas_ui.request_center(true);
                 ctx.request_repaint();
             }
             if ctx.input(|input| input.key_pressed(egui::Key::F2)) {
-                if let Some(id) = self.canvas_ui.selected.clone() {
+                if let Some(id) = self.canvas_ui.selected_pin().map(str::to_owned) {
                     self.begin_document_rename(&id);
                 }
             }
@@ -2133,6 +2128,43 @@ mod tests {
         let (saved, found) = Canvas::load(&root);
         assert!(found, "canvas.json записан");
         assert_eq!(saved.pins.len(), 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn corrupt_canvas_is_not_rewritten_until_canvas_changes() {
+        let root = temp_dir("canvas-corrupt");
+        Folder::init(&root, "Полотно", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.new_document(DocumentKind::Amino);
+        let path = root.join(canvas::CANVAS_FILE);
+        let corrupt = b"{not a canvas";
+        std::fs::write(&path, corrupt).unwrap();
+
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.canvas.view.mode = CanvasMode::Canvas;
+        workspace.canvas_ui.needs_center = true;
+        let mut recipes = UserRecipes::default();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1280.0, 820.0),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            let _ = workspace.ui(ui, &ctx, &mut recipes);
+        });
+        output.drop_without_applying_deltas();
+
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            corrupt,
+            "повреждённый файл не перезаписывается до правки полотна"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
