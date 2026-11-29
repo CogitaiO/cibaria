@@ -451,6 +451,36 @@ pub fn mono(size: f32, weight: u16) -> FontId {
     )
 }
 
+/// Математический текст: греческие буквы и настоящие нижние/верхние индексы.
+///
+/// Для моноширинного базового шрифта греческие спаны переводятся на Manrope:
+/// IBM Plex Mono почти не содержит греческий алфавит.
+pub fn math(text: &str, font: FontId, color: impl Into<Color32>) -> egui::text::LayoutJob {
+    let greek = greek_font(&font);
+    crate::math::layout(text, font, greek, color.into())
+}
+
+/// Математическая подпись с переносом по доступной ширине.
+pub fn math_label(ui: &mut Ui, text: &str, font: FontId, color: impl Into<Color32>) -> Response {
+    let mut job = math(text, font, color);
+    job.wrap.max_width = ui.available_width();
+    ui.label(job)
+}
+
+fn greek_font(font: &FontId) -> FontId {
+    let (mono, weight) = match &font.family {
+        FontFamily::Name(name) if name.as_ref() == MONO_500 => (true, 500),
+        FontFamily::Name(name) if name.as_ref() == MONO_400 => (true, 400),
+        FontFamily::Monospace => (true, 400),
+        _ => (false, 400),
+    };
+    if mono {
+        ui(font.size, weight)
+    } else {
+        font.clone()
+    }
+}
+
 /// Подключает Manrope, Literata и IBM Plex Mono с fallback-цепочкой egui:
 /// emoji и редкие символы не должны превращаться в «тофу».
 pub fn install_fonts(ctx: &egui::Context) {
@@ -1620,6 +1650,33 @@ pub fn paint_line(
     job.wrap.max_width = rect.width();
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
+    paint_job(painter, rect, job, color, align)
+}
+
+/// Как [`paint_line`], но с греческими буквами и настоящими индексами.
+pub fn paint_math_line(
+    painter: &Painter,
+    rect: Rect,
+    text: &str,
+    font: FontId,
+    color: impl Into<Color32>,
+    align: Align2,
+) -> bool {
+    let color = color.into();
+    let mut job = math(text, font, color);
+    job.wrap.max_width = rect.width();
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    paint_job(painter, rect, job, color, align)
+}
+
+fn paint_job(
+    painter: &Painter,
+    rect: Rect,
+    job: egui::text::LayoutJob,
+    color: Color32,
+    align: Align2,
+) -> bool {
     let galley = painter.layout_job(job);
     let position = align
         .anchor_size(align.pos_in_rect(&rect), galley.size())
@@ -1632,11 +1689,7 @@ pub fn paint_line(
 pub fn metric(ui: &mut Ui, title: &str, value: &str, unit: &str, detail: &str) {
     card(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(
-            RichText::new(title)
-                .font(self::ui(13.0, 500))
-                .color(TEXT_DIM),
-        );
+        math_label(ui, title, self::ui(13.0, 500), TEXT_DIM);
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::Label::new(

@@ -793,17 +793,14 @@ impl AminoState {
                                 .font(theme::ui(13.0, 600))
                                 .color(DANGER),
                         );
-                        ui.label(
-                            RichText::new(format!(
-                                "КРАС {} %. Наибольший скор: {} ({} %). Шкала 0-200 %. \
-                                 Проверьте A_ni и содержание белка: возможно, лишний ноль.",
-                                theme::fmt1(result.kras),
-                                outlier.acid.name_ru(),
-                                theme::fmt1(outlier.ac),
-                            ))
-                            .font(theme::ui(12.0, 400))
-                            .color(TEXT_DIM),
+                        let warning = format!(
+                            "КРАС {} %. Наибольший скор: {} ({} %). Шкала 0-200 %. \
+                             Проверьте A_ni и содержание белка: возможно, лишний ноль.",
+                            theme::fmt1(result.kras),
+                            outlier.acid.name_ru(),
+                            theme::fmt1(outlier.ac),
                         );
+                        theme::math_label(ui, &warning, theme::ui(12.0, 400), TEXT_DIM);
                     });
             }
             ui.add_space(6.0);
@@ -815,15 +812,12 @@ impl AminoState {
             .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new(format!(
-                        "Лимитирующая аминокислота: {}, AC {} %",
-                        result.limiting.name_ru(),
-                        theme::fmt1(result.ac_min)
-                    ))
-                    .font(theme::ui(13.0, 600))
-                    .color(WARNING),
+                let limiting = format!(
+                    "Лимитирующая аминокислота: {}, AC_{{min}} {} %",
+                    result.limiting.name_ru(),
+                    theme::fmt1(result.ac_min)
                 );
+                theme::math_label(ui, &limiting, theme::ui(13.0, 600), WARNING);
                 ui.label(
                     RichText::new(result.verdict())
                         .font(theme::ui(12.0, 400))
@@ -881,11 +875,11 @@ impl AminoState {
                 ui.vertical(|ui| {
                     theme::section_title(ui, "Аминокислотный профиль");
                     ui.add(
-                        Label::new(
-                            RichText::new(detail_text)
-                                .font(theme::ui(12.0, 400))
-                                .color(detail_color),
-                        )
+                        Label::new(theme::math(
+                            &detail_text,
+                            theme::ui(12.0, 400),
+                            detail_color.resolve(),
+                        ))
                         .truncate(),
                     );
                 });
@@ -928,12 +922,8 @@ fn field_caption(ui: &mut Ui, label: &str, error: Option<&'static str>) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.add(
-            Label::new(
-                RichText::new(label)
-                    .font(theme::ui(11.5, 400))
-                    .color(TEXT_FAINT),
-            )
-            .wrap_mode(egui::TextWrapMode::Truncate),
+            Label::new(theme::math(label, theme::ui(11.5, 400), TEXT_FAINT))
+                .wrap_mode(egui::TextWrapMode::Truncate),
         );
         if let Some(error) = error {
             ui.label(
@@ -974,7 +964,7 @@ fn scores_table(ui: &mut Ui, result: &CalcResult, glow: f32) {
             egui::pos2(x, header_rect.top() + 2.0),
             vec2(column_width, header_height - 4.0),
         );
-        theme::paint_line(
+        theme::paint_math_line(
             ui.painter(),
             rect,
             text,

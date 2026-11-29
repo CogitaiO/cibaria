@@ -9,8 +9,8 @@ use std::time::Instant;
 
 use bread_core::recipe::DOCUMENT_VERSION;
 use bread_core::{
-    aggregates, default_model, format_number, plain_report, presets, printable_html, CalcResult,
-    Document, Formula, Ingredient, Inputs, Model, Param, Preset,
+    aggregates, default_model, format_number, plain_report, presets, CalcResult, Document, Formula,
+    Ingredient, Inputs, Model, Param, Preset,
 };
 use eframe::egui::scroll_area::ScrollBarVisibility;
 use eframe::egui::{
@@ -865,7 +865,7 @@ impl BreadState {
         if self.save_html.is_some() {
             return;
         }
-        let html = printable_html(&report);
+        let html = crate::math::printable_html(&report);
         match FileTask::spawn(ctx, move || Format::Html.save("raschet", html)) {
             Ok(task) => self.save_html = Some(task),
             Err(error) => self.error = Some(error),
@@ -1569,21 +1569,18 @@ impl BreadState {
                 })
                 .collect();
             let (mc, sum_mw) = aggregates(&quick);
-            ui.label(
-                RichText::new(format!(
-                    "Σ масса m_c = {} кг · Σ(масса·влажность) = {} · позиций: {} · W_ср: {} %",
-                    format_number(mc),
-                    format_number(sum_mw),
-                    self.rows.len(),
-                    if mc > 0.0 {
-                        fmt2(sum_mw / mc)
-                    } else {
-                        "0,00".to_string()
-                    }
-                ))
-                .font(theme::mono(11.0, 400))
-                .color(TEXT_FAINT),
+            let summary = format!(
+                "Σ масса m_c = {} кг · Σ(масса·влажность) = {} · позиций: {} · W_ср: {} %",
+                format_number(mc),
+                format_number(sum_mw),
+                self.rows.len(),
+                if mc > 0.0 {
+                    fmt2(sum_mw / mc)
+                } else {
+                    "0,00".to_string()
+                }
             );
+            theme::math_label(ui, &summary, theme::mono(11.0, 400), TEXT_FAINT);
         });
         changed
     }
@@ -1653,11 +1650,7 @@ impl BreadState {
                     let ui = &mut columns[column_index.min(columns_count - 1)];
                     for &index in indices {
                         let (title, hint, note) = &labels[index];
-                        ui.label(
-                            RichText::new(title)
-                                .font(theme::ui(12.0, 500))
-                                .color(TEXT_DIM),
-                        );
+                        theme::math_label(ui, title, theme::ui(12.0, 500), TEXT_DIM);
                         let hint_label = Label::new(
                             RichText::new(hint)
                                 .font(theme::ui(10.5, 400))
@@ -1802,22 +1795,16 @@ impl BreadState {
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
                                 ui.set_width(title_width);
-                                ui.label(
-                                    RichText::new(head).font(theme::ui(13.0, 500)).color(TEXT),
-                                );
-                                let formula = Label::new(
-                                    RichText::new(format!(
-                                        "{} = {}",
-                                        step.formula.id, step.expanded
-                                    ))
-                                    .font(theme::mono(10.5, 400))
-                                    .color(TEXT_FAINT),
-                                )
+                                theme::math_label(ui, &head, theme::ui(13.0, 500), TEXT);
+                                let formula_text =
+                                    format!("{} = {}", step.formula.id, step.expanded);
+                                let formula = Label::new(theme::math(
+                                    &formula_text,
+                                    theme::mono(10.5, 400),
+                                    TEXT_FAINT,
+                                ))
                                 .truncate();
-                                ui.add(formula).on_hover_text(format!(
-                                    "{} = {}",
-                                    step.formula.id, step.expanded
-                                ));
+                                ui.add(formula).on_hover_text(formula_text.clone());
                             },
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -1889,6 +1876,9 @@ fn formula_editor(ui: &mut Ui, formulas: &mut [FormulaDraft], action: &mut Optio
                     ui.vertical(|ui| {
                         editor_caption(ui, "Название");
                         ui.add(TextEdit::singleline(&mut formula.title).desired_width(210.0));
+                        if crate::math::has_markup(&formula.title) {
+                            theme::math_label(ui, &formula.title, theme::ui(10.5, 400), TEXT_FAINT);
+                        }
                     });
                     ui.vertical(|ui| {
                         editor_caption(ui, "Единица");
@@ -1955,6 +1945,9 @@ fn param_editor(ui: &mut Ui, params: &mut [ParamDraft], action: &mut Option<Edit
                     ui.vertical(|ui| {
                         editor_caption(ui, "Название");
                         ui.add(TextEdit::singleline(&mut param.title).desired_width(220.0));
+                        if crate::math::has_markup(&param.title) {
+                            theme::math_label(ui, &param.title, theme::ui(10.5, 400), TEXT_FAINT);
+                        }
                     });
                     ui.vertical(|ui| {
                         editor_caption(ui, "Единица");
@@ -2451,6 +2444,17 @@ mod tests {
         let outcome = state.outcome.expect("томатный хлеб считается");
         let golden = include_str!("../../bread-core/tests/golden/report_1.txt");
         assert_eq!(outcome.report, golden);
+    }
+
+    #[test]
+    fn report_html_uses_subscripts() {
+        let state = state_with_preset(0);
+        let outcome = state.outcome.expect("Злаковик считается");
+        let html = crate::math::printable_html(&outcome.report);
+        assert!(html.contains("W<sub>ср</sub>"), "{html}");
+        assert!(html.contains("m<sub>c</sub>"), "{html}");
+        assert!(html.contains("В<sub>хл</sub><sup>расч</sup>"), "{html}");
+        assert!(html.contains("<pre>"));
     }
 
     #[test]
