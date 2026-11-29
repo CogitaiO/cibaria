@@ -12,7 +12,6 @@ use crate::amino::AminoState;
 use crate::bread::BreadState;
 use crate::canvas::{self, Canvas, CanvasMode, CanvasUiState};
 use crate::icons::{self, Icon};
-use crate::motion;
 use crate::recipes::UserRecipes;
 use crate::theme::{self, Mode, ACCENT_TEXT, DANGER, TEXT_DIM, TEXT_FAINT, WARNING};
 
@@ -829,10 +828,18 @@ impl WorkspaceState {
         let mut switch_mode = None;
         let mut rename_tab = None;
         let compact = ui.max_rect().width() < 1060.0;
+        // Полоса вкладок: если она не помещается по ширине, появляется
+        // горизонтальная прокрутка, и панель выше на её высоту. Иначе
+        // вкладки стоят ровно на нижней кромке шапки.
+        let tab_width = 200.0;
+        let tab_gap = 4.0;
+        let tabs_overflow = self.documents.len() as f32 * (tab_width + tab_gap) + 28.0
+            > ui.available_width() - 32.0;
+        let top_height = if tabs_overflow { 115.0 } else { 102.0 };
 
         egui::Panel::top("workspace-top")
-            .exact_size(108.0)
-            .frame(theme::chrome_frame())
+            .exact_size(top_height)
+            .frame(theme::chrome_header_frame())
             .show(ui, |ui| {
                 ui.add_space(1.0);
                 ui.horizontal(|ui| {
@@ -928,18 +935,26 @@ impl WorkspaceState {
                     });
                 });
                 ui.add_space(2.0);
+                // Вкладки стоят на нижней кромке шапки: высота полосы равна
+                // остатку панели, а при прокрутке из высоты вычитается место
+                // под горизонтальный скроллбар.
+                let strip_height = ui.available_height().max(48.0);
+                let tab_height = if tabs_overflow {
+                    (strip_height - 13.0).max(48.0)
+                } else {
+                    strip_height
+                };
 
-                let mut selected_rect = None;
                 egui::ScrollArea::horizontal()
                     .id_salt("workspace-tabs-scroll")
                     .scroll_bar_visibility(
                         egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
                     )
                     .auto_shrink([false, false])
-                    .max_height(58.0)
+                    .max_height(strip_height)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.spacing_mut().item_spacing.x = tab_gap;
                             for (index, document) in self.documents.iter().enumerate() {
                                 let tab = theme::tab(
                                     ui,
@@ -949,12 +964,10 @@ impl WorkspaceState {
                                         subtitle: document.state.kind().label(),
                                         dirty: document.state.is_dirty(),
                                         selected: index == self.active,
-                                        width: 200.0,
+                                        width: tab_width,
+                                        height: tab_height,
                                     },
                                 );
-                                if index == self.active {
-                                    selected_rect = Some((tab.rect, document.state.mode()));
-                                }
                                 if (tab.close_visible && tab.close.clicked())
                                     || tab.response.clicked_by(egui::PointerButton::Middle)
                                 {
@@ -988,29 +1001,6 @@ impl WorkspaceState {
                             });
                         });
                     });
-                if let Some((rect, mode)) = selected_rect {
-                    let animation = motion::duration(motion::TABS);
-                    let x = ctx.animate_value_with_time(
-                        ui.scope_id().with("tab-indicator-x"),
-                        rect.left(),
-                        animation,
-                    );
-                    let width = ctx.animate_value_with_time(
-                        ui.scope_id().with("tab-indicator-w"),
-                        rect.width(),
-                        animation,
-                    );
-                    if width > 0.5 {
-                        ui.painter().rect_filled(
-                            egui::Rect::from_min_size(
-                                egui::pos2(x, rect.bottom() - 2.0),
-                                egui::vec2(width, 2.0),
-                            ),
-                            1.0,
-                            theme::mode_accent(mode),
-                        );
-                    }
-                }
             });
 
         if let Some(error) = self.error.clone() {

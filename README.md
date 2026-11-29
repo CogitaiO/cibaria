@@ -57,8 +57,8 @@
 ## Запуск
 
 ```sh
-cargo test --workspace        # 128 тестов: 9 core + 24 bread-core + 1 отчёты
-                              # + 6 gpui + 80 egui + 8 workspace-core
+cargo test --workspace        # 130 тестов: 9 core + 24 bread-core + 1 отчёты
+                              # + 6 gpui + 82 egui + 8 workspace-core
 cargo run -p cibaria       # основной интерфейс на egui
 cargo run -p cibaria-gpui  # запасной интерфейс на gpui
 ```

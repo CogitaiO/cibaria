@@ -9,8 +9,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const HOVER: f32 = 0.12;
 /// Мягкое нажатие.
 pub const PRESS: f32 = 0.08;
-/// Переезд индикатора вкладок.
-pub const TABS: f32 = 0.18;
 /// Появление и исчезновение тостов и модалок.
 pub const OVERLAY: f32 = 0.20;
 /// Пересчёт чисел, полос и сегментов.
@@ -53,7 +51,7 @@ mod tests {
         let previous = enabled();
         set_enabled(false);
         assert_eq!(duration(RECALC), 0.0);
-        assert_eq!(duration(TABS), 0.0);
+        assert_eq!(duration(OVERLAY), 0.0);
         set_enabled(previous);
         assert!(duration(RECALC) > 0.0);
     }

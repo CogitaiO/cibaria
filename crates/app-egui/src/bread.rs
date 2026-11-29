@@ -317,6 +317,54 @@ fn flow_fractions(values: &[f64]) -> Vec<f32> {
         .collect()
 }
 
+const FLOW_GAP: f32 = 3.0;
+const FLOW_RADIUS: u8 = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FlowSegment {
+    index: usize,
+    rect: Rect,
+    first: bool,
+    last: bool,
+}
+
+/// Раскладка сегментов полосы баланса. Видимые сегменты разделены пустым
+/// пространством `gap`; ширины пропорциональны долям, последний сегмент
+/// прижат к правому краю. Нулевые сегменты пропускаются целиком, поэтому
+/// первый и последний видимые определяются по факту, а не по индексу.
+fn flow_segment_layout(bar: Rect, fractions: &[f32], gap: f32) -> Vec<FlowSegment> {
+    let visible: Vec<(usize, f32)> = fractions
+        .iter()
+        .enumerate()
+        .filter(|(_, fraction)| **fraction > 0.0)
+        .map(|(index, fraction)| (index, *fraction))
+        .collect();
+    let total: f32 = visible.iter().map(|(_, fraction)| *fraction).sum();
+    if visible.is_empty() || total <= 0.0 {
+        return Vec::new();
+    }
+    let usable = (bar.width() - gap * (visible.len() - 1) as f32).max(0.0);
+    let last_index = visible.len() - 1;
+    let mut segments = Vec::with_capacity(visible.len());
+    let mut x = bar.left();
+    for (position, (index, fraction)) in visible.into_iter().enumerate() {
+        let last = position == last_index;
+        let width = if last {
+            (bar.right() - x).max(0.0)
+        } else {
+            usable * fraction / total
+        };
+        segments.push(FlowSegment {
+            index,
+            rect: Rect::from_min_max(pos2(x, bar.top()), pos2(x + width, bar.bottom())),
+            first: position == 0,
+            last,
+        });
+        x += width + gap;
+    }
+    segments
+}
+
 pub struct BreadState {
     presets: Vec<Preset>,
     model: Model,
@@ -1292,16 +1340,13 @@ impl BreadState {
         let mut load_user = None;
         let mut remove_user = None;
         for (index, (name, description)) in user_rows.iter().enumerate() {
-            let width = ui.available_width();
-            ui.horizontal(|ui| {
-                let choice_width = (width - 28.0).max(100.0);
-                if theme::choice(ui, choice_width, name, description, false).clicked() {
-                    load_user = Some(index);
-                }
-                if theme::remove_icon(ui).clicked() {
-                    remove_user = Some(index);
-                }
-            });
+            let row = theme::recipe_row(ui, name, description, false);
+            if row.choice.clicked() {
+                load_user = Some(index);
+            }
+            if row.remove.clicked() {
+                remove_user = Some(index);
+            }
             ui.add_space(2.0);
         }
         if let Some(index) = load_user {
@@ -2166,72 +2211,45 @@ fn mass_flow_card(ui: &mut Ui, flow: &MassFlow) {
         let (bar_rect, bar_response) =
             ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
         let painter = ui.painter();
-        painter.rect_filled(bar_rect, 8.0, theme::SEPARATOR.resolve());
-        let mut segments: Vec<(usize, Rect)> = Vec::new();
-        let mut x = bar_rect.left();
-        for (index, fraction) in fractions.iter().enumerate() {
-            let width = bar_rect.width() * *fraction;
-            if width <= 0.0 {
-                continue;
-            }
-            let right = (x + width).min(bar_rect.right());
-            let rect = Rect::from_min_max(pos2(x, bar_rect.top()), pos2(right, bar_rect.bottom()));
-            let color = if index < 4 {
-                theme::chart_loss(index)
+        let segments = flow_segment_layout(bar_rect, &fractions, FLOW_GAP);
+        for segment in &segments {
+            let color = if segment.index < 4 {
+                theme::chart_loss(segment.index)
             } else {
                 theme::chart_secondary()
             };
-            let left_round = if index == 0 { 8 } else { 0 };
-            let right_round = if index == 4 { 8 } else { 0 };
             painter.rect_filled(
-                rect,
+                segment.rect,
                 egui::CornerRadius {
-                    nw: left_round,
-                    sw: left_round,
-                    ne: right_round,
-                    se: right_round,
+                    nw: if segment.first { FLOW_RADIUS } else { 0 },
+                    sw: if segment.first { FLOW_RADIUS } else { 0 },
+                    ne: if segment.last { FLOW_RADIUS } else { 0 },
+                    se: if segment.last { FLOW_RADIUS } else { 0 },
                 },
                 color,
             );
-            if index < 4 {
-                painter.line_segment(
-                    [
-                        pos2(right, rect.top() + 1.0),
-                        pos2(right, rect.bottom() - 1.0),
-                    ],
-                    Stroke::new(1.0, CARD.resolve()),
-                );
-            }
-            segments.push((index, rect));
-            x = right;
         }
-        painter.rect_stroke(
-            bar_rect.shrink(0.5),
-            8.0,
-            Stroke::new(1.0, CARD_BORDER),
-            egui::StrokeKind::Inside,
-        );
 
         let hovered = bar_response.hover_pos().and_then(|position| {
             segments
                 .iter()
-                .find(|(_, rect)| rect.contains(position))
-                .map(|(index, _)| *index)
+                .find(|segment| segment.rect.contains(position))
+                .map(|segment| segment.index)
         });
-        if let Some(index) = hovered {
-            if let Some((_, rect)) = segments.iter().find(|(candidate, _)| *candidate == index) {
-                painter.rect_stroke(
-                    rect.shrink(0.5),
-                    3.0,
-                    Stroke::new(1.5, theme::TEXT.resolve()),
-                    egui::StrokeKind::Inside,
-                );
-            }
+        if let Some(segment) =
+            hovered.and_then(|index| segments.iter().find(|candidate| candidate.index == index))
+        {
+            painter.rect_stroke(
+                segment.rect.shrink(0.5),
+                3.0,
+                Stroke::new(1.5, theme::TEXT.resolve()),
+                egui::StrokeKind::Inside,
+            );
         }
-        if let Some((_, rect)) = segments.iter().find(|(index, _)| *index == 4) {
-            if rect.width() > 96.0 {
+        if let Some(segment) = segments.iter().find(|segment| segment.index == 4) {
+            if segment.rect.width() > 96.0 {
                 painter.text(
-                    rect.center(),
+                    segment.rect.center(),
                     Align2::CENTER_CENTER,
                     format!("{} кг", fmt2(flow.output)),
                     theme::mono(12.0, 600),
@@ -2493,6 +2511,39 @@ mod tests {
         assert!((sum - 1.0).abs() < 1e-6);
         assert!(fractions[4] > 0.8);
         assert!(flow_fractions(&[0.0; 5]).iter().all(|value| *value == 0.0));
+    }
+
+    #[test]
+    fn mass_flow_segments_leave_gaps_and_skip_empty() {
+        let bar = Rect::from_min_size(pos2(100.0, 20.0), vec2(300.0, 34.0));
+        let segments = flow_segment_layout(bar, &[0.25, 0.0, 0.25, 0.5], FLOW_GAP);
+        assert_eq!(
+            segments
+                .iter()
+                .map(|segment| segment.index)
+                .collect::<Vec<_>>(),
+            vec![0, 2, 3]
+        );
+        assert!(segments[0].first && !segments[0].last);
+        assert!(!segments[1].first && !segments[1].last);
+        assert!(!segments[2].first && segments[2].last);
+        // 300 − 2·3 = 294 → 73.5, 73.5, 147.
+        assert!((segments[0].rect.width() - 73.5).abs() < 0.01);
+        assert!((segments[2].rect.width() - 147.0).abs() < 0.01);
+        assert!((segments[1].rect.left() - segments[0].rect.right() - FLOW_GAP).abs() < 0.01);
+        assert!((segments[2].rect.left() - segments[1].rect.right() - FLOW_GAP).abs() < 0.01);
+        assert!((segments[2].rect.right() - bar.right()).abs() < 0.01);
+    }
+
+    #[test]
+    fn mass_flow_segments_handle_zero_and_single() {
+        let bar = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 34.0));
+        assert!(flow_segment_layout(bar, &[0.0; 5], FLOW_GAP).is_empty());
+        assert!(flow_segment_layout(bar, &[], FLOW_GAP).is_empty());
+        let single = flow_segment_layout(bar, &[0.0, 1.0, 0.0], FLOW_GAP);
+        assert_eq!(single.len(), 1);
+        assert!(single[0].first && single[0].last);
+        assert_eq!(single[0].rect.width(), bar.width());
     }
 
     #[test]

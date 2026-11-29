@@ -771,6 +771,17 @@ pub fn chrome_frame() -> Frame {
         .inner_margin(Margin::symmetric(16, 6))
 }
 
+/// Шапка рабочей папки: нижний отступ убран, чтобы вкладки стояли на кромке
+/// полосы без зазора.
+pub fn chrome_header_frame() -> Frame {
+    Frame::NONE.fill(CHROME.resolve()).inner_margin(Margin {
+        left: 16,
+        right: 16,
+        top: 6,
+        bottom: 0,
+    })
+}
+
 pub fn panel_frame() -> Frame {
     Frame::NONE
         .fill(DOCK.resolve())
@@ -1276,6 +1287,29 @@ pub fn remove_icon(ui: &mut Ui) -> Response {
     )
 }
 
+pub struct RecipeRowResponse {
+    pub choice: Response,
+    pub remove: Response,
+}
+
+/// Строка рецептуры: выбор слева и корзина в фиксированном слоте справа.
+///
+/// Ширина считается до `horizontal`: иначе стандартный `item_spacing.x`
+/// добавляется к сумме ширин и корзина уезжает за правый край.
+pub fn recipe_row(ui: &mut Ui, title: &str, subtitle: &str, selected: bool) -> RecipeRowResponse {
+    const ICON_SLOT: f32 = 28.0;
+    const GAP: f32 = 6.0;
+    let row_width = ui.available_width();
+    let choice_width = (row_width - ICON_SLOT - GAP).max(80.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        let choice = choice(ui, choice_width, title, subtitle, selected);
+        let remove = remove_icon(ui);
+        RecipeRowResponse { choice, remove }
+    })
+    .inner
+}
+
 pub fn error_banner(ui: &mut Ui, text: &str) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -1487,19 +1521,42 @@ pub struct TabInfo<'a> {
     pub dirty: bool,
     pub selected: bool,
     pub width: f32,
+    pub height: f32,
 }
 
 pub struct TabResponse {
     pub response: Response,
     pub close: Response,
     pub close_visible: bool,
-    pub rect: Rect,
+}
+
+/// Обводка вкладки без нижней кромки: верх и бока со скруглёнными верхними
+/// углами. Нижняя линия не рисуется — вкладка стыкуется с полосой.
+fn paint_tab_outline(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
+    let inner = rect.shrink(0.5);
+    let r = radius.min(inner.width() * 0.5).min(inner.height());
+    let steps = 6;
+    let arc = |start: f32, center_x: f32| {
+        (0..=steps).map(move |step| {
+            let angle = start + step as f32 * (std::f32::consts::FRAC_PI_2 / steps as f32);
+            pos2(
+                center_x + r * angle.cos(),
+                inner.top() + r + r * angle.sin(),
+            )
+        })
+    };
+    let mut points = Vec::with_capacity(2 * (steps + 1) + 3);
+    points.push(pos2(inner.left(), inner.bottom()));
+    points.extend(arc(std::f32::consts::PI, inner.left() + r));
+    points.extend(arc(1.5 * std::f32::consts::PI, inner.right() - r));
+    points.push(pos2(inner.right(), inner.bottom()));
+    painter.add(egui::Shape::line(points, Stroke::new(1.0, color)));
 }
 
 /// Вкладка расчёта: иконка режима, заголовок, подзаголовок, точка
 /// несохранённых изменений и отдельная hit-area закрытия.
 pub fn tab(ui: &mut Ui, info: TabInfo<'_>) -> TabResponse {
-    let height = 48.0;
+    let height = info.height.max(36.0);
     let (rect, response) = ui.allocate_exact_size(vec2(info.width, height), Sense::click());
     let close_rect =
         Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(22.0, 22.0));
@@ -1530,17 +1587,35 @@ pub fn tab(ui: &mut Ui, info: TabInfo<'_>) -> TabResponse {
     } else {
         lerp_color(base, HOVER.resolve(), hover_t)
     };
-    let stroke = if response.has_focus() {
-        Stroke::new(1.5, ACCENT.resolve())
-    } else if selected {
-        Stroke::new(1.0, mode_accent(info.mode))
-    } else if hovered {
-        Stroke::new(1.0, CARD_BORDER.resolve())
+    // Активная вкладка стоит на нижней кромке полосы: скругляются только
+    // верхние углы, а обводка идёт по верху и бокам без нижней линии.
+    let radius = if selected {
+        egui::CornerRadius {
+            nw: RADIUS,
+            ne: RADIUS,
+            sw: 0,
+            se: 0,
+        }
+    } else {
+        egui::CornerRadius::same(RADIUS)
+    };
+    let fill_stroke = if response.has_focus() || (!selected && hovered) {
+        Stroke::new(
+            if response.has_focus() { 1.5 } else { 1.0 },
+            if response.has_focus() {
+                ACCENT.resolve()
+            } else {
+                CARD_BORDER.resolve()
+            },
+        )
     } else {
         Stroke::NONE
     };
     ui.painter()
-        .rect(rect, RADIUS, fill, stroke, StrokeKind::Inside);
+        .rect(rect, radius, fill, fill_stroke, StrokeKind::Inside);
+    if selected && !response.has_focus() {
+        paint_tab_outline(ui.painter(), rect, RADIUS as f32, mode_accent(info.mode));
+    }
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, info.title)
     });
@@ -1633,7 +1708,6 @@ pub fn tab(ui: &mut Ui, info: TabInfo<'_>) -> TabResponse {
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text("Закрыть вкладку"),
         close_visible: show_close,
-        rect,
     }
 }
 

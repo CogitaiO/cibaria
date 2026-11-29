@@ -465,16 +465,13 @@ impl AminoState {
         let mut load_user = None;
         let mut remove_user = None;
         for (index, (name, note)) in user_rows.iter().enumerate() {
-            let width = ui.available_width();
-            ui.horizontal(|ui| {
-                let choice_width = (width - 28.0).max(100.0);
-                if theme::choice(ui, choice_width, name, note, false).clicked() {
-                    load_user = Some(index);
-                }
-                if theme::remove_icon(ui).clicked() {
-                    remove_user = Some(index);
-                }
-            });
+            let row = theme::recipe_row(ui, name, note, false);
+            if row.choice.clicked() {
+                load_user = Some(index);
+            }
+            if row.remove.clicked() {
+                remove_user = Some(index);
+            }
             ui.add_space(2.0);
         }
         if let Some(index) = load_user {
