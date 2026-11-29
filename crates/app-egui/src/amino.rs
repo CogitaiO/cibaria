@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use amino_core::{calculate, format_report, presets, AminoAcid, CalcResult, Input, Preset, ALL_AC};
+use amino_core::{
+    calculate, derivation, format_report, presets, AminoAcid, CalcResult, Input, Preset, ALL_AC,
+};
 use eframe::egui::scroll_area::ScrollBarVisibility;
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, Label, Pos2, Rect, RichText, Sense, Stroke, TextEdit, Ui,
@@ -40,6 +42,7 @@ enum ScoresView {
     #[default]
     Table,
     Radar,
+    Formulas,
 }
 
 pub struct AminoState {
@@ -843,7 +846,9 @@ impl AminoState {
             .then_some(radar_hover.or(radar_selected))
             .flatten()
             .and_then(|index| result.entries.get(index));
-        let detail_text = if let Some(entry) = detail {
+        let detail_text = if view == ScoresView::Formulas {
+            "Формулы и подстановка чисел".to_string()
+        } else if let Some(entry) = detail {
             format!(
                 "{} · A_ni {:.0} · A_ki {} · AC {} %{}",
                 entry.acid.name_ru(),
@@ -859,7 +864,9 @@ impl AminoState {
         } else {
             "AC, % от эталона · шкала 0–200".to_string()
         };
-        let detail_color = if detail.map(|entry| entry.limiting).unwrap_or(false) {
+        let detail_color = if view == ScoresView::Formulas {
+            TEXT_FAINT
+        } else if detail.map(|entry| entry.limiting).unwrap_or(false) {
             WARNING
         } else if detail.is_some() {
             TEXT_DIM
@@ -868,28 +875,7 @@ impl AminoState {
         };
         theme::card_compact(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    theme::section_title(ui, "Аминокислотный профиль");
-                    ui.add(
-                        Label::new(theme::math(
-                            &detail_text,
-                            theme::ui(12.0, 400),
-                            detail_color.resolve(),
-                        ))
-                        .truncate(),
-                    );
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    if theme::segment(ui, "Радар", view == ScoresView::Radar).clicked() {
-                        view = ScoresView::Radar;
-                    }
-                    if theme::segment(ui, "Таблица", view == ScoresView::Table).clicked() {
-                        view = ScoresView::Table;
-                    }
-                });
-            });
+            scores_header(ui, &detail_text, detail_color.resolve(), &mut view);
             ui.add_space(6.0);
             match view {
                 ScoresView::Table => {
@@ -901,6 +887,7 @@ impl AminoState {
                 ScoresView::Radar => {
                     radar_chart(ui, &result, &mut radar_selected, &mut radar_hover, glow);
                 }
+                ScoresView::Formulas => formulas_view(ui, &result),
             }
         });
         self.scores_view = view;
@@ -1056,6 +1043,330 @@ fn scores_table(ui: &mut Ui, result: &CalcResult, glow: f32) {
             response.on_hover_text(name);
         }
     }
+}
+
+// ── вкладка «Формулы» ──────────────────────────────────────────────────────
+
+/// Шапка карточки профиля: три сегмента остаются на одной строке, если
+/// помещаются рядом с заголовком; иначе переезжают на вторую строку.
+fn scores_header(ui: &mut Ui, detail: &str, detail_color: Color32, view: &mut ScoresView) {
+    let segments_width = ["Таблица", "Радар", "Формулы"]
+        .iter()
+        .map(|text| segment_width(ui, text))
+        .sum::<f32>()
+        + 8.0;
+    let title_width = ui
+        .painter()
+        .layout_no_wrap(
+            "Аминокислотный профиль".to_owned(),
+            theme::ui(16.0, 600),
+            TEXT.resolve(),
+        )
+        .size()
+        .x;
+    let inline = ui.available_width() >= title_width + segments_width + 16.0;
+    if inline {
+        ui.horizontal(|ui| {
+            let title_room = (ui.available_width() - segments_width - 12.0).max(120.0);
+            ui.allocate_ui_with_layout(
+                vec2(title_room, 40.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(title_room);
+                    theme::section_title(ui, "Аминокислотный профиль");
+                    ui.add(
+                        Label::new(theme::math(detail, theme::ui(12.0, 400), detail_color))
+                            .truncate(),
+                    )
+                    .on_hover_text(detail);
+                },
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                scores_segments(ui, view, true);
+            });
+        });
+    } else {
+        theme::section_title(ui, "Аминокислотный профиль");
+        ui.add(Label::new(theme::math(detail, theme::ui(12.0, 400), detail_color)).truncate())
+            .on_hover_text(detail);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| scores_segments(ui, view, false));
+    }
+}
+
+fn segment_width(ui: &Ui, text: &str) -> f32 {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), theme::ui(12.0, 600), TEXT.resolve());
+    (galley.size().x + 22.0).max(58.0)
+}
+
+fn scores_segments(ui: &mut Ui, view: &mut ScoresView, reverse: bool) {
+    ui.spacing_mut().item_spacing.x = 4.0;
+    let items = [
+        ("Таблица", ScoresView::Table),
+        ("Радар", ScoresView::Radar),
+        ("Формулы", ScoresView::Formulas),
+    ];
+    let order = if reverse { [2, 1, 0] } else { [0, 1, 2] };
+    for index in order {
+        let (text, target) = items[index];
+        if theme::segment(ui, text, *view == target).clicked() {
+            *view = target;
+        }
+    }
+}
+
+fn formulas_view(ui: &mut Ui, result: &CalcResult) {
+    let d = derivation(result);
+
+    formula_step(ui, "Шаг 1. Содержание в 1 г белка");
+    formula_strip(ui, "A_{ki} = A_{ni} / m_b", TEXT.resolve(), 500);
+    ui.add_space(4.0);
+    for row in &d.rows {
+        formula_row(
+            ui,
+            row.acid.name_ru(),
+            &format!(
+                "{} / {} = {} мг/г",
+                theme::fmt_num(row.a_ni),
+                theme::fmt_num(row.protein),
+                theme::fmt1(row.a_ki)
+            ),
+            row.limiting,
+        );
+    }
+
+    ui.add_space(10.0);
+    formula_step(ui, "Шаг 2. Аминокислотный скор");
+    formula_strip(ui, "AC_i = A_{ki} / A_{кс,i} · 100", TEXT.resolve(), 500);
+    ui.add_space(4.0);
+    for row in &d.rows {
+        formula_row(
+            ui,
+            row.acid.name_ru(),
+            &format!(
+                "{} / {} · 100 = {} %",
+                theme::fmt1(row.a_ki),
+                theme::fmt_num(row.ideal),
+                theme::fmt1(row.ac)
+            ),
+            row.limiting,
+        );
+    }
+
+    ui.add_space(10.0);
+    formula_step(ui, "Шаг 3. КРАС");
+    formula_strip(ui, "КРАС = (Σ(AC_i − AC_{min})) / 8", TEXT.resolve(), 500);
+    ui.add_space(4.0);
+    egui::Frame::NONE
+        .fill(theme::WARNING_BG.resolve())
+        .corner_radius(RADIUS_SM)
+        .inner_margin(egui::Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            theme::math_label(
+                ui,
+                &format!(
+                    "AC_{{min}} = {} % — {}",
+                    theme::fmt1(d.ac_min),
+                    d.limiting.name_ru()
+                ),
+                theme::mono(12.5, 500),
+                WARNING,
+            );
+        });
+    ui.add_space(4.0);
+    for row in &d.rows {
+        formula_row(
+            ui,
+            row.acid.name_ru(),
+            &format!(
+                "{} − {} = {}",
+                theme::fmt1(row.ac),
+                theme::fmt1(d.ac_min),
+                theme::fmt1(row.deviation)
+            ),
+            row.limiting,
+        );
+    }
+    ui.add_space(6.0);
+    let sum = deviation_sum_text(&d);
+    formula_strip_lines(ui, &["Σ(AC_i − AC_{min}) =", &sum], TEXT.resolve(), 500);
+    ui.add_space(3.0);
+    formula_strip(
+        ui,
+        &format!(
+            "КРАС = {} / 8 = {} %",
+            theme::fmt1(d.deviation_sum),
+            theme::fmt1(d.kras)
+        ),
+        theme::ACCENT_TEXT.resolve(),
+        600,
+    );
+
+    ui.add_space(10.0);
+    formula_step(ui, "Шаг 4. Биологическая ценность");
+    if d.out_of_range {
+        egui::Frame::NONE
+            .fill(theme::WARNING_BG.resolve())
+            .corner_radius(RADIUS_SM)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                theme::math_label(ui, "БЦ = —", theme::mono(13.5, 600), WARNING);
+                theme::math_label(
+                    ui,
+                    "вне области методики: проверьте аминокислотный состав",
+                    theme::ui(12.0, 400),
+                    TEXT_DIM,
+                );
+            });
+    } else {
+        formula_strip(
+            ui,
+            &format!(
+                "БЦ = 100 − {} = {} %",
+                theme::fmt1(d.kras),
+                theme::fmt1(d.bc)
+            ),
+            theme::ACCENT_TEXT.resolve(),
+            600,
+        );
+    }
+
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(4.0);
+    egui::CollapsingHeader::new(
+        RichText::new("Эталон ФАО/ВОЗ")
+            .font(theme::ui(13.0, 600))
+            .color(TEXT),
+    )
+    .default_open(false)
+    .show(ui, |ui| {
+        ui.add_space(2.0);
+        for row in &d.rows {
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    vec2(160.0, 18.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.add(
+                            Label::new(theme::math(
+                                row.acid.name_ru(),
+                                theme::ui(12.0, 400),
+                                TEXT_DIM,
+                            ))
+                            .truncate(),
+                        );
+                    },
+                );
+                theme::math_label(
+                    ui,
+                    &format!("{} мг/г", theme::fmt_num(row.ideal)),
+                    theme::mono(12.0, 400),
+                    TEXT,
+                );
+            });
+        }
+    });
+
+    ui.add_space(8.0);
+    theme::faint(
+        ui,
+        "КРАС считается без промежуточных округлений; в таблице и на карточках — один знак после запятой",
+    );
+}
+
+fn formula_step(ui: &mut Ui, title: &str) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(3.0, 16.0), Sense::hover());
+        ui.painter().rect_filled(rect, 2.0, theme::ACCENT);
+        ui.label(RichText::new(title).font(theme::ui(13.5, 600)).color(TEXT));
+    });
+    ui.add_space(3.0);
+}
+
+fn formula_strip(ui: &mut Ui, text: &str, color: Color32, weight: u16) {
+    formula_strip_lines(ui, &[text], color, weight);
+}
+
+fn formula_strip_lines(ui: &mut Ui, lines: &[&str], color: Color32, weight: u16) {
+    egui::Frame::NONE
+        .fill(theme::FIELD.resolve())
+        .corner_radius(RADIUS_SM)
+        .inner_margin(egui::Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (index, line) in lines.iter().enumerate() {
+                if index > 0 {
+                    ui.add_space(1.0);
+                }
+                theme::math_label(ui, line, theme::mono(12.0, weight), color);
+            }
+        });
+}
+
+fn deviation_sum_text(d: &amino_core::Derivation) -> String {
+    let deviations: Vec<String> = d
+        .rows
+        .iter()
+        .map(|row| theme::fmt1(row.deviation))
+        .collect();
+    format!(
+        "{} = {}",
+        deviations.join(" + "),
+        theme::fmt1(d.deviation_sum)
+    )
+}
+
+fn formula_row(ui: &mut Ui, acid: &str, substitution: &str, limiting: bool) {
+    let fill = if limiting {
+        theme::WARNING_BG.resolve()
+    } else {
+        Color32::TRANSPARENT
+    };
+    egui::Frame::NONE
+        .fill(fill)
+        .corner_radius(RADIUS_SM)
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let name = if limiting {
+                    format!("{acid} *")
+                } else {
+                    acid.to_string()
+                };
+                ui.allocate_ui_with_layout(
+                    vec2(160.0, 18.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        let color = if limiting { WARNING } else { TEXT_DIM };
+                        ui.add(
+                            Label::new(theme::math(
+                                &name,
+                                theme::ui(12.0, if limiting { 600 } else { 400 }),
+                                color,
+                            ))
+                            .truncate(),
+                        );
+                    },
+                );
+                let text = format!("· {substitution}");
+                let color = if limiting { WARNING } else { TEXT };
+                ui.add(
+                    Label::new(theme::math(
+                        &text,
+                        theme::mono(12.0, if limiting { 500 } else { 400 }),
+                        color,
+                    ))
+                    .truncate(),
+                )
+                .on_hover_text(&text);
+            });
+        });
 }
 
 // ── радар аминокислот ──────────────────────────────────────────────────────
@@ -1522,6 +1833,16 @@ mod tests {
         let result = state.result.expect("горох считается");
         assert!((result.kras - 50.9).abs() <= 0.1);
         assert!((result.bc - 49.1).abs() <= 0.1);
+    }
+
+    #[test]
+    fn deviation_sum_line_matches_pea_golden() {
+        let state = state_with_pea();
+        let d = derivation(state.result.as_ref().expect("горох считается"));
+        assert_eq!(
+            deviation_sum_text(&d),
+            "35,1 + 69,5 + 51,6 + 74,1 + 0,0 + 39,0 + 63,4 + 74,8 = 407,5"
+        );
     }
 
     #[test]

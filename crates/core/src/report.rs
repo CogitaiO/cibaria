@@ -1,11 +1,14 @@
 //! Текстовый отчёт по результатам расчёта: простой plain text, пригодный
 //! для файла, буфера обмена и печати.
 
+use crate::derive::derivation;
 use crate::model::CalcResult;
 
 /// Формирует текстовый отчёт (все числа с одним знаком после запятой).
 pub fn format_report(r: &CalcResult) -> String {
     use std::fmt::Write as _;
+
+    let d = derivation(r);
 
     let mut s = String::new();
     let _ = writeln!(s, "Расчёт КРАС и БЦ белка сырья");
@@ -56,6 +59,52 @@ pub fn format_report(r: &CalcResult) -> String {
         let _ = writeln!(s, "БЦ   = 100 − КРАС          = {:.1} %", r.bc);
     }
     let _ = writeln!(s);
+
+    let _ = writeln!(s, "Как считается");
+    let _ = writeln!(s, "--------------");
+    let _ = writeln!(s, "A_ki = A_ni / m_b, мг/г");
+    for row in &d.rows {
+        let _ = writeln!(
+            s,
+            "  {:<24} {:.0} / {:.1} = {:.1}",
+            row.acid.name_ru(),
+            row.a_ni,
+            row.protein,
+            row.a_ki
+        );
+    }
+    let _ = writeln!(s);
+    let _ = writeln!(s, "AC_i = A_ki / A_ks_i * 100, %");
+    for row in &d.rows {
+        let _ = writeln!(
+            s,
+            "  {:<24} {:.1} / {:.0} = {:.1}",
+            row.acid.name_ru(),
+            row.a_ki,
+            row.ideal,
+            row.ac
+        );
+    }
+    let _ = writeln!(s);
+    let _ = writeln!(s, "AC_min = {:.1} % — {}", d.ac_min, d.limiting.name_ru());
+    let _ = writeln!(s, "КРАС = (AC_1 - AC_min + ... + AC_8 - AC_min) / 8");
+    let deviations: Vec<String> = d
+        .rows
+        .iter()
+        .map(|row| format!("{:.1}", row.deviation))
+        .collect();
+    let _ = writeln!(s, "  {} = {:.1}", deviations.join(" + "), d.deviation_sum);
+    let _ = writeln!(s, "  {:.1} / 8 = {:.1} %", d.deviation_sum, d.kras);
+    if d.out_of_range {
+        let _ = writeln!(
+            s,
+            "БЦ = — (вне области методики: проверьте аминокислотный состав)"
+        );
+    } else {
+        let _ = writeln!(s, "БЦ = 100 - {:.1} = {:.1} %", d.kras, d.bc);
+    }
+    let _ = writeln!(s);
+
     let _ = writeln!(s, "Заключение. Белок сырья: {}.", r.verdict());
     s
 }
