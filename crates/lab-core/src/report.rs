@@ -93,6 +93,7 @@ pub struct ReportOutput {
 pub struct ReportNorm {
     pub id: String,
     pub label: String,
+    pub output: String,
     pub status: NormStatus,
     pub observed: Option<f64>,
     pub observed_value: ReportValue,
@@ -126,6 +127,18 @@ pub struct ReportKey {
     pub output: String,
 }
 
+/// Строка сводки по образцу: ключевой показатель блока и применимые нормы.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReportSummaryRow {
+    pub code: String,
+    pub title: String,
+    pub value: ReportValue,
+    pub norms: Vec<ReportNorm>,
+    /// Итог по нормам строки: Fail важнее NotChecked, NotChecked важнее Pass.
+    pub status: Option<NormStatus>,
+    pub block_status: BlockStatus,
+}
+
 /// Полная модель отчёта.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReportModel {
@@ -137,6 +150,7 @@ pub struct ReportModel {
     pub incomplete: Vec<String>,
     pub common: Vec<ReportField>,
     pub blocks: Vec<ReportBlock>,
+    pub summary: Vec<ReportSummaryRow>,
     pub issues: Vec<String>,
     pub key: Option<ReportKey>,
     pub references: Vec<ReferenceSection>,
@@ -210,10 +224,16 @@ impl ReportModel {
         }
         let preliminary = !incomplete.is_empty() || !result.complete;
 
-        let blocks = work
+        let blocks: Vec<ReportBlock> = work
             .blocks
             .iter()
             .map(|block| report_block(work, block, result.block(&block.id), &context))
+            .collect();
+        let summary = work
+            .blocks
+            .iter()
+            .zip(blocks.iter())
+            .filter_map(|(block, report)| summary_row(block, report))
             .collect();
 
         let key = result.key.as_ref().map(|key| ReportKey {
@@ -236,6 +256,7 @@ impl ReportModel {
             incomplete,
             common,
             blocks,
+            summary,
             issues: result
                 .issues
                 .iter()
@@ -373,6 +394,7 @@ fn report_norm(block: &crate::model::Block, norm: &NormResult) -> ReportNorm {
     ReportNorm {
         id: norm.id.clone(),
         label: norm.label.clone(),
+        output: norm.output.clone(),
         status: norm.status,
         observed: norm.observed,
         observed_value,
@@ -382,6 +404,41 @@ fn report_norm(block: &crate::model::Block, norm: &NormResult) -> ReportNorm {
         unit,
         message: norm.message.clone(),
     }
+}
+
+fn summary_row(block: &crate::model::Block, report: &ReportBlock) -> Option<ReportSummaryRow> {
+    let output_id = block.summary_output.as_deref()?;
+    let value = report
+        .outputs
+        .iter()
+        .find(|output| output.id == output_id)
+        .map_or(ReportValue::Empty, |output| output.value.clone());
+    let norms: Vec<ReportNorm> = report
+        .norms
+        .iter()
+        .filter(|norm| norm.output == output_id && norm.status != NormStatus::NotApplicable)
+        .cloned()
+        .collect();
+    let status = if norms.is_empty() {
+        None
+    } else if norms.iter().any(|norm| norm.status == NormStatus::Fail) {
+        Some(NormStatus::Fail)
+    } else if norms
+        .iter()
+        .any(|norm| norm.status == NormStatus::NotChecked)
+    {
+        Some(NormStatus::NotChecked)
+    } else {
+        Some(NormStatus::Pass)
+    };
+    Some(ReportSummaryRow {
+        code: block.code.clone(),
+        title: block.title.clone(),
+        value,
+        norms,
+        status,
+        block_status: report.status,
+    })
 }
 
 fn source_label(work: &Work, source: &FieldSource) -> Option<String> {
@@ -518,6 +575,31 @@ pub fn render_txt(model: &ReportModel) -> String {
         }
     }
     let _ = writeln!(out);
+
+    if !model.summary.is_empty() {
+        let _ = writeln!(out, "СВОДКА ПО ОБРАЗЦУ");
+        for row in &model.summary {
+            let _ = writeln!(
+                out,
+                "  {} {} — {}",
+                row.code,
+                row.title,
+                row.value.display()
+            );
+            if row.norms.is_empty() {
+                let _ = writeln!(out, "    Норма: — · —");
+            }
+            for norm in &row.norms {
+                let _ = writeln!(
+                    out,
+                    "    Норма: {} · {}",
+                    norm.rule_text,
+                    status_ru(norm.status)
+                );
+            }
+        }
+        let _ = writeln!(out);
+    }
 
     let _ = writeln!(out, "ИСХОДНЫЕ ДАННЫЕ");
     for field in &model.common {
@@ -811,7 +893,7 @@ pub fn render_html(model: &ReportModel) -> String {
     );
     out.push_str(
         r#"
-:root{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:#f6f7f9;color:#111827;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}main{max-width:980px;margin:0 auto;padding:28px 22px 54px}h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:28px 0 10px}h3{font-size:16px;margin:2px 0 0}h4{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#4b5563;margin:16px 0 6px}.meta{color:#4b5563;margin:0}.badge{display:inline-block;border-radius:999px;padding:2px 8px;font-size:12px;font-weight:600;white-space:nowrap}.badge.pass{background:#d1fae5;color:#065f46}.badge.fail{background:#fee2e2;color:#991b1b}.badge.muted{background:#e5e7eb;color:#374151}.preliminary{border:1px solid #f59e0b;background:#fffbeb;color:#92400e;padding:10px 12px;border-radius:10px;margin:14px 0}.preliminary ul{margin:6px 0 0 18px;padding:0}.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px 18px;margin:12px 0;box-shadow:0 1px 2px rgba(0,0,0,.04)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.block-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.code{font-size:12px;color:#6b7280;letter-spacing:.04em;text-transform:uppercase}table{width:100%;border-collapse:collapse;margin:4px 0 8px}th,td{text-align:left;vertical-align:top;padding:5px 8px;border-bottom:1px solid #f0f0f0;overflow-wrap:anywhere}th{width:46%;font-weight:500;color:#374151}td{font-variant-numeric:tabular-nums}.muted{color:#6b7280}.norm{border-top:1px solid #f0f0f0;padding:8px 0}.norm-head{display:flex;justify-content:space-between;gap:10px}.norm-rule{color:#4b5563;font-size:12px;margin-top:2px}.scale{width:100%;max-width:300px;height:48px;margin:4px 0}.step{border-left:2px solid #d1d5db;padding:2px 0 2px 12px;margin:10px 0}.step-title{font-weight:600}.formula,.substitution,.lookup{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:3px}.substitution,.lookup{color:#4b5563}.step-value{font-weight:600;margin-top:3px}.issues{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:8px;padding:8px 10px;margin:10px 0}.print-hint{background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;border-radius:8px;padding:8px 10px;margin:14px 0}footer{margin-top:28px;color:#6b7280;font-size:12px}@page{size:A4;margin:14mm}@media print{body{background:#fff;color:#111}main{max-width:none;padding:0}.print-hint{display:none}.grid{display:block}.card{box-shadow:none;border-color:#ddd;break-inside:auto;page-break-inside:auto;margin:10px 0}.preliminary{break-inside:avoid;page-break-inside:avoid}h2,h3,h4{break-after:avoid;page-break-after:avoid}thead{display:table-header-group}tr,.norm,.step{break-inside:avoid;page-break-inside:avoid}a{color:inherit;text-decoration:none}}
+:root{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:#f6f7f9;color:#111827;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}main{max-width:980px;margin:0 auto;padding:28px 22px 54px}h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:28px 0 10px}h3{font-size:16px;margin:2px 0 0}h4{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#4b5563;margin:16px 0 6px}.meta{color:#4b5563;margin:0}.badge{display:inline-block;border-radius:999px;padding:2px 8px;font-size:12px;font-weight:600;white-space:nowrap}.badge.pass{background:#d1fae5;color:#065f46}.badge.fail{background:#fee2e2;color:#991b1b}.badge.muted{background:#e5e7eb;color:#374151}.preliminary{border:1px solid #f59e0b;background:#fffbeb;color:#92400e;padding:10px 12px;border-radius:10px;margin:14px 0}.preliminary ul{margin:6px 0 0 18px;padding:0}.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px 18px;margin:12px 0;box-shadow:0 1px 2px rgba(0,0,0,.04)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.block-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.code{font-size:12px;color:#6b7280;letter-spacing:.04em;text-transform:uppercase}table{width:100%;border-collapse:collapse;margin:4px 0 8px}th,td{text-align:left;vertical-align:top;padding:5px 8px;border-bottom:1px solid #f0f0f0;overflow-wrap:anywhere}th{width:46%;font-weight:500;color:#374151}td{font-variant-numeric:tabular-nums}.muted{color:#6b7280}.norm{border-top:1px solid #f0f0f0;padding:8px 0}.norm-head{display:flex;justify-content:space-between;gap:10px}.norm-rule{color:#4b5563;font-size:12px;margin-top:2px}.scale{width:100%;max-width:300px;height:48px;margin:4px 0}.summary{font-variant-numeric:tabular-nums}.summary th{width:auto}.summary tr{break-inside:avoid;page-break-inside:avoid}.step{border-left:2px solid #d1d5db;padding:2px 0 2px 12px;margin:10px 0}.step-title{font-weight:600}.formula,.substitution,.lookup{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:3px}.substitution,.lookup{color:#4b5563}.step-value{font-weight:600;margin-top:3px}.issues{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:8px;padding:8px 10px;margin:10px 0}.print-hint{background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;border-radius:8px;padding:8px 10px;margin:14px 0}footer{margin-top:28px;color:#6b7280;font-size:12px}@page{size:A4;margin:14mm}@media print{body{background:#fff;color:#111}main{max-width:none;padding:0}.print-hint{display:none}.grid{display:block}.card{box-shadow:none;border-color:#ddd;break-inside:auto;page-break-inside:auto;margin:10px 0}.preliminary{break-inside:avoid;page-break-inside:avoid}h2,h3,h4{break-after:avoid;page-break-after:avoid}thead{display:table-header-group}tr,.norm,.step{break-inside:avoid;page-break-inside:avoid}a{color:inherit;text-decoration:none}}
 "#,
     );
     out.push_str("</style></head><body><main>");
@@ -835,6 +917,49 @@ pub fn render_html(model: &ReportModel) -> String {
             let _ = writeln!(out, "<li>{}</li>", esc(reason));
         }
         let _ = writeln!(out, "</ul></div>");
+    }
+
+    if !model.summary.is_empty() {
+        let _ = writeln!(
+            out,
+            "<h2>Сводка по образцу</h2><section class=\"card\"><table class=\"summary\"><thead><tr><th>Показатель</th><th>Значение</th><th>Норма</th><th>Статус</th></tr></thead><tbody>"
+        );
+        for row in &model.summary {
+            let indicator = format!("{} {}", row.code, row.title);
+            let value = row.value.display();
+            if row.norms.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "<tr><th>{}</th><td>{}</td><td>—</td><td>—</td></tr>",
+                    esc(&indicator),
+                    esc(&value)
+                );
+                continue;
+            }
+            let span = row.norms.len();
+            for (index, norm) in row.norms.iter().enumerate() {
+                if index == 0 {
+                    let _ = writeln!(
+                        out,
+                        "<tr><th rowspan=\"{span}\">{}</th><td rowspan=\"{span}\">{}</td><td>{}</td><td class=\"{}\">{}</td></tr>",
+                        esc(&indicator),
+                        esc(&value),
+                        esc(&norm.rule_text),
+                        status_class(norm.status),
+                        esc(status_ru(norm.status))
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "<tr><td>{}</td><td class=\"{}\">{}</td></tr>",
+                        esc(&norm.rule_text),
+                        status_class(norm.status),
+                        esc(status_ru(norm.status))
+                    );
+                }
+            }
+        }
+        let _ = writeln!(out, "</tbody></table></section>");
     }
 
     let _ = writeln!(
@@ -1003,6 +1128,7 @@ mod tests {
         let norm = ReportNorm {
             id: "n".into(),
             label: "Показатель".into(),
+            output: "M_sv".into(),
             status: NormStatus::Fail,
             observed: Some(15.0),
             observed_value: ReportValue::number(15.0, "%", 1),
@@ -1034,5 +1160,102 @@ mod tests {
         );
         assert_eq!(ReportValue::Empty.display(), "—");
         assert_eq!(ReportValue::number(1.25, "%", 1).display(), "1,3 %");
+    }
+
+    fn summary_input(second_after: f64) -> WorkInput {
+        let mut input = WorkInput::new();
+        input
+            .set_common("malt_type", Value::Choice("fermented".into()))
+            .set_common("malt_class", Value::Choice("I".into()))
+            .set_common("sample_form", Value::Choice("grain".into()))
+            .set_common("d_wort", Value::Number(1.01968));
+        for m_after in [24.610, second_after] {
+            input.series_row(
+                "w2.1",
+                "weighings",
+                SeriesRow::from_pairs([
+                    ("m_empty", 20.0),
+                    ("m_before", 25.0),
+                    ("m_after", m_after),
+                ]),
+            );
+        }
+        input
+            .set_block("w2.2", "method", Value::Choice("cold".into()))
+            .set_block("w2.3", "V", Value::Number(0.70))
+            .set_block("w2.4", "V1", Value::Number(1.20))
+            .set_block("w2.4", "V2", Value::Number(10.00));
+        input
+    }
+
+    #[test]
+    fn summary_has_four_key_indicators_in_block_order() {
+        let work = work2::work();
+        for block in &work.blocks {
+            let output = block
+                .summary_output
+                .as_deref()
+                .expect("у каждого блока должен быть ключевой выход");
+            assert!(
+                block.output(output).is_some(),
+                "блок {}: нет выхода {output}",
+                block.code
+            );
+        }
+
+        let input = summary_input(24.610);
+        let result = evaluate(&work, &input);
+        let model = ReportModel::build(&work, "Сводка", &input, &result, None);
+
+        assert_eq!(model.summary.len(), 4);
+        let codes: Vec<_> = model.summary.iter().map(|row| row.code.as_str()).collect();
+        assert_eq!(codes, ["2.1", "2.2", "2.3", "2.4"]);
+        let values: Vec<_> = model
+            .summary
+            .iter()
+            .map(|row| row.value.display())
+            .collect();
+        assert_eq!(values, ["7,8 %", "57,5 %", "39,5 к. ед.", "13,5 ц. ед."]);
+        for row in &model.summary {
+            assert_eq!(row.status, Some(NormStatus::Pass), "{}", row.code);
+            assert_eq!(row.block_status, BlockStatus::Ok, "{}", row.code);
+        }
+    }
+
+    #[test]
+    fn summary_reports_failed_moisture_before_source_data() {
+        let work = work2::work();
+        let input = summary_input(24.570);
+        let result = evaluate(&work, &input);
+        let model = ReportModel::build(&work, "Сводка", &input, &result, None);
+
+        let values: Vec<_> = model
+            .summary
+            .iter()
+            .map(|row| row.value.display())
+            .collect();
+        assert_eq!(values, ["8,2 %", "57,8 %", "39,7 к. ед.", "13,6 ц. ед."]);
+        assert_eq!(model.summary[0].status, Some(NormStatus::Fail));
+        for row in &model.summary[1..] {
+            assert_eq!(row.status, Some(NormStatus::Pass), "{}", row.code);
+        }
+
+        let html = render_html(&model);
+        let summary_at = html.find("<h2>Сводка по образцу</h2>").unwrap();
+        let data_at = html.find("<h2>Исходные данные</h2>").unwrap();
+        assert!(summary_at < data_at);
+        assert!(html.contains("Показатель"));
+        assert!(html.contains("не соответствует"));
+        assert!(html.contains(".summary th{width:auto}"));
+        assert!(html.contains(".summary tr{break-inside:avoid;page-break-inside:avoid}"));
+        assert!(!html.contains("<script"));
+        assert!(!html.contains("http"));
+
+        let txt = render_txt(&model);
+        let txt_summary_at = txt.find("СВОДКА ПО ОБРАЗЦУ").unwrap();
+        let txt_data_at = txt.find("ИСХОДНЫЕ ДАННЫЕ").unwrap();
+        assert!(txt_summary_at < txt_data_at);
+        assert!(txt.contains("8,2"));
+        assert!(txt.contains("не соответствует"));
     }
 }

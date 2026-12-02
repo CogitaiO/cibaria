@@ -25,7 +25,7 @@ pub use model::{
 pub use registry::{evaluation_order, Registry, RegistryError};
 pub use report::{
     render_html, render_txt, ReportBlock, ReportField, ReportKey, ReportModel, ReportNorm,
-    ReportOutput, ReportValue,
+    ReportOutput, ReportSummaryRow, ReportValue,
 };
 pub use result::{
     BlockError, BlockResult, BlockStatus, CalcError, FieldError, InputEcho, Issue, IssueKind,

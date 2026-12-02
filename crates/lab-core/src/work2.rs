@@ -399,6 +399,7 @@ fn moisture_block() -> Block {
                 "влажность размолотого солода выше 10,0 %",
             ),
         ],
+        summary_output: Some("W_mean".to_string()),
         common_inputs: vec![],
         calc: BlockCalc::Work2Moisture,
     }
@@ -563,6 +564,7 @@ fn extract_block() -> Block {
                 "продолжительность осахаривания больше 30 мин",
             ),
         ],
+        summary_output: Some("M_sv".to_string()),
         common_inputs: vec!["d_wort".to_string()],
         calc: BlockCalc::Work2Extract,
     }
@@ -651,6 +653,7 @@ fn acidity_block() -> Block {
                 "кислотность неферментированного солода II класса выше 17,0 к. ед.",
             ),
         ],
+        summary_output: Some("K".to_string()),
         common_inputs: vec!["d_wort".to_string()],
         calc: BlockCalc::Work2Acidity,
     }
@@ -738,6 +741,7 @@ fn color_block() -> Block {
                 "цвет неферментированного солода II класса выше 5,0 ц. ед.",
             ),
         ],
+        summary_output: Some("C".to_string()),
         common_inputs: vec!["d_wort".to_string()],
         calc: BlockCalc::Work2Color,
     }

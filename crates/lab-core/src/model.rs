@@ -376,6 +376,8 @@ pub struct Block {
     pub fields: Vec<Field>,
     pub outputs: Vec<Output>,
     pub norms: Vec<NormCheck>,
+    /// Ключевой выход блока для сводки отчёта. `None` — блок в сводку не входит.
+    pub summary_output: Option<String>,
     /// Общие поля работы, нужные этому блоку.
     pub common_inputs: Vec<String>,
     pub calc: BlockCalc,
@@ -388,6 +390,11 @@ impl Block {
 
     pub fn output(&self, id: &str) -> Option<&Output> {
         self.outputs.iter().find(|output| output.id == id)
+    }
+
+    pub fn with_summary_output(mut self, output: impl Into<String>) -> Self {
+        self.summary_output = Some(output.into());
+        self
     }
 }
 

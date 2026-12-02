@@ -601,7 +601,7 @@ impl LabState {
         match FileTask::take_finished(&mut self.save_html) {
             Some(Ok(Some(_))) => {
                 self.banner = None;
-                crate::toast::success(ctx, "HTML-отчёт готов");
+                crate::toast::success(ctx, "Отчёт для печати сохранён");
             }
             Some(Ok(None)) => crate::toast::info(ctx, "Сохранение отменено"),
             Some(Err(error)) => {
@@ -787,7 +787,7 @@ impl LabState {
                         theme::outline(if self.save_html.is_some() {
                             "HTML…"
                         } else {
-                            "HTML для печати"
+                            "Сохранить для печати"
                         })
                         .icon(Icon::Report)
                         .busy(self.save_html.is_some())
