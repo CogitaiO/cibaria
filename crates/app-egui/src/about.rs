@@ -41,7 +41,7 @@ pub fn ui(ctx: &egui::Context) {
 
     let mut close = false;
     let modal = egui::Modal::new(Id::unique("cibaria-about"))
-        .backdrop_color(Color32::from_black_alpha(150))
+        .backdrop_color(theme::backdrop())
         .frame(theme::card_frame().inner_margin(24).shadow(egui::Shadow {
             offset: [0, 4],
             blur: 20,

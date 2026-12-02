@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/core",
     "crates/bread-core",
+    "crates/formula-core",
+    "crates/lab-core",
     "crates/workspace-core",
     "crates/app",
     "crates/app-egui",
@@ -24,6 +26,8 @@ license = "MIT"
 [workspace.dependencies]
 amino-core = { path = "crates/core" }
 bread-core = { path = "crates/bread-core" }
+formula-core = { path = "crates/formula-core" }
+lab-core = { path = "crates/lab-core" }
 workspace-core = { path = "crates/workspace-core" }
 gpui = "0.2.2"
 

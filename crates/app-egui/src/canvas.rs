@@ -21,8 +21,8 @@ use crate::icons::{self, Icon};
 use crate::motion;
 use crate::theme::{
     self, Mode, ACCENT, ACCENT_TEXT, CARD, CARD_BORDER, EDGE_COLOR, GROUP_BORDER, GROUP_FILL,
-    GROUP_HEADER, HOVER, PRESSED, RADIUS, RADIUS_LG, RADIUS_SM, TEXT, TEXT_DIM, TEXT_FAINT,
-    WARNING,
+    GROUP_HEADER, HOVER, PIN_SHADOW, PRESSED, RADIUS, RADIUS_LG, RADIUS_SM, TEXT, TEXT_DIM,
+    TEXT_FAINT, WARNING,
 };
 
 pub const CANVAS_FILE: &str = "canvas.json";
@@ -43,7 +43,6 @@ pub const GROUP_HEIGHT: f32 = 240.0;
 pub const GROUP_MIN_WIDTH: f32 = 220.0;
 pub const GROUP_MIN_HEIGHT: f32 = 140.0;
 pub const EDGE_NOTE_MAX_CHARS: usize = 280;
-const HEADER_HEIGHT: f32 = 30.0;
 const CANVAS_PADDING: f32 = 20.0;
 const DRAG_THRESHOLD: f32 = 4.0;
 const GROUP_HEADER_HEIGHT: f32 = 32.0;
@@ -492,6 +491,8 @@ fn column_x(kind: DocumentKind) -> f32 {
     match kind {
         DocumentKind::Amino => AMINO_X,
         DocumentKind::Bread => BREAD_X,
+        // Общее авторазмещение: без отдельной колонки LAB_X.
+        DocumentKind::Lab => AMINO_X,
     }
 }
 
@@ -499,6 +500,7 @@ fn mode_of(kind: DocumentKind) -> Mode {
     match kind {
         DocumentKind::Amino => Mode::Amino,
         DocumentKind::Bread => Mode::Bread,
+        DocumentKind::Lab => Mode::Lab,
     }
 }
 
@@ -634,6 +636,7 @@ impl CanvasUiState {
 pub struct PinCard {
     pub id: String,
     pub title: String,
+    pub subtitle: String,
     pub kind: DocumentKind,
     pub key_result: Option<String>,
     pub dirty: bool,
@@ -897,21 +900,6 @@ pub fn ui(
             || toolbar_rect.contains(pos)
             || zoom_rect.contains(pos)
     };
-
-    // Заголовки колонок статичны: это ещё не редактируемые группы.
-    for (kind, title) in [
-        (DocumentKind::Amino, "КРАС/БЦ"),
-        (DocumentKind::Bread, "BreadCalc"),
-    ] {
-        let x = column_x(kind);
-        let rect = Rect::from_min_size(
-            to_screen(x, 0.0),
-            vec2(PIN_WIDTH * zoom, HEADER_HEIGHT * zoom),
-        );
-        if canvas_rect.intersects(rect) {
-            paint_column_header(&painter, rect, kind, title, zoom);
-        }
-    }
 
     if pins.is_empty() && canvas.groups.is_empty() {
         paint_empty(&painter, canvas_rect);
@@ -1674,7 +1662,7 @@ fn group_rename_ui(ui: &mut Ui, canvas: &mut Canvas, state: &mut CanvasUiState) 
     }
     let modal = egui::Modal::new(egui::Id::unique(("canvas-group-rename", &rename.id)))
         .frame(theme::modal_frame())
-        .backdrop_color(Color32::from_black_alpha(150))
+        .backdrop_color(theme::backdrop())
         .show(ui.ctx(), |ui| {
             ui.set_width(420.0);
             ui.set_opacity(progress);
@@ -1744,7 +1732,7 @@ fn edge_edit_ui(ui: &mut Ui, canvas: &mut Canvas, state: &mut CanvasUiState) -> 
     }
     let modal = egui::Modal::new(egui::Id::unique(("canvas-edge-edit", &edit.id)))
         .frame(theme::modal_frame())
-        .backdrop_color(Color32::from_black_alpha(150))
+        .backdrop_color(theme::backdrop())
         .show(ui.ctx(), |ui| {
             ui.set_width(460.0);
             ui.set_opacity(progress);
@@ -1912,39 +1900,6 @@ fn paint_grid(painter: &Painter, canvas_rect: Rect, origin: egui::Pos2, zoom: f3
     }
 }
 
-fn paint_column_header(painter: &Painter, rect: Rect, kind: DocumentKind, title: &str, zoom: f32) {
-    let mode = mode_of(kind);
-    let font = theme::ui(13.0 * zoom, 600);
-    let icon_rect = Rect::from_center_size(
-        pos2(rect.left() + 9.0 * zoom, rect.center().y),
-        vec2(16.0 * zoom, 16.0 * zoom),
-    );
-    icons::paint(
-        painter,
-        icon_rect,
-        Icon::from_mode(mode),
-        theme::mode_accent(mode),
-    );
-    theme::paint_line(
-        painter,
-        Rect::from_min_max(
-            pos2(rect.left() + 22.0 * zoom, rect.top()),
-            pos2(rect.right(), rect.bottom()),
-        ),
-        title,
-        font,
-        theme::mode_text(mode),
-        Align2::LEFT_CENTER,
-    );
-    painter.line_segment(
-        [
-            pos2(rect.left(), rect.bottom() - 0.5),
-            pos2(rect.right(), rect.bottom() - 0.5),
-        ],
-        Stroke::new(1.0, CARD_BORDER.resolve()),
-    );
-}
-
 fn paint_empty(painter: &Painter, rect: Rect) {
     theme::paint_line(
         painter,
@@ -1981,6 +1936,18 @@ fn paint_pin(
 ) {
     let mode = mode_of(card.kind);
     let radius = (RADIUS_LG as f32 * zoom).max(4.0);
+    let shadow = PIN_SHADOW.resolve();
+    if shadow.a() > 0 {
+        painter.add(
+            egui::Shadow {
+                offset: [0, 2],
+                blur: 8,
+                spread: 0,
+                color: shadow,
+            }
+            .as_shape(rect, radius),
+        );
+    }
     let fill = if hovered || selected {
         HOVER.resolve()
     } else {
@@ -2046,7 +2013,7 @@ fn paint_pin(
             pos2(title_left, rect.top() + 28.0 * zoom),
             pos2(rect.right() - 14.0 * zoom, rect.top() + 45.0 * zoom),
         ),
-        card.kind.label(),
+        &card.subtitle,
         theme::ui(10.5 * zoom, 400),
         TEXT_FAINT.resolve(),
         Align2::LEFT_CENTER,
@@ -2143,8 +2110,8 @@ fn pin_tooltip(card: &PinCard) -> String {
         "закрыт"
     };
     match &card.key_result {
-        Some(result) => format!("{}\n{} · {state}\n{result}", card.title, card.kind.label()),
-        None => format!("{}\n{} · {state}", card.title, card.kind.label()),
+        Some(result) => format!("{}\n{} · {state}\n{result}", card.title, card.subtitle),
+        None => format!("{}\n{} · {state}", card.title, card.subtitle),
     }
 }
 
@@ -2168,6 +2135,12 @@ mod tests {
 
     fn bread(id: &str) -> DocumentEntry {
         let mut entry = DocumentEntry::new(DocumentKind::Bread, id);
+        entry.id = id.to_string();
+        entry
+    }
+
+    fn lab(id: &str) -> DocumentEntry {
+        let mut entry = DocumentEntry::new(DocumentKind::Lab, id);
         entry.id = id.to_string();
         entry
     }
@@ -2205,6 +2178,7 @@ mod tests {
         PinCard {
             id: id.to_string(),
             title: format!("Расчёт {id}"),
+            subtitle: DocumentKind::Amino.label().to_string(),
             kind: DocumentKind::Amino,
             key_result: None,
             dirty: false,
@@ -2394,6 +2368,18 @@ mod tests {
             "повторная раскладка не меняет пины"
         );
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn lab_documents_join_auto_layout() {
+        let mut canvas = Canvas::default();
+        let entries = vec![amino("a"), lab("l")];
+        assert!(canvas.sync(&entries));
+        assert_eq!(canvas.pins.len(), 2);
+        assert_eq!(canvas.pins[0].document_id, "a");
+        assert_eq!(canvas.pins[1].document_id, "l");
+        assert_eq!(canvas.pins[1].x, AMINO_X);
+        assert!(!canvas.sync(&entries));
     }
 
     #[test]

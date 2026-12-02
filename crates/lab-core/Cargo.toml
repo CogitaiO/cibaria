@@ -1,0 +1,13 @@
+[package]
+name = "lab-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cibaria: лабораторные работы, реестр полей, вычисления и нормы"
+
+[lib]
+name = "lab_core"
+path = "src/lib.rs"
+
+[dependencies]
+formula-core = { workspace = true }

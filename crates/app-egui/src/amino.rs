@@ -1452,7 +1452,7 @@ fn radar_chart(
             Align2::LEFT_CENTER,
             label,
             theme::mono(9.0, 400),
-            theme::with_alpha(TEXT_FAINT.resolve(), 120),
+            theme::chart_label(),
         );
     }
     for index in 0..8 {

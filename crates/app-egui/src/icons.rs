@@ -23,6 +23,7 @@ pub enum Icon {
     Search,
     Molecule,
     Wheat,
+    Flask,
     Pin,
     Tabs,
     Reset,
@@ -36,6 +37,7 @@ impl Icon {
         match mode {
             theme::Mode::Amino => Self::Molecule,
             theme::Mode::Bread => Self::Wheat,
+            theme::Mode::Lab => Self::Flask,
         }
     }
 }
@@ -158,6 +160,14 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(8.0, 5.2), (8.0, 3.0)]);
             line(&[(8.0, 5.0), (6.8, 3.2)]);
             line(&[(8.0, 5.0), (9.2, 3.2)]);
+        }
+        Icon::Flask => {
+            line(&[(8.0, 2.4), (8.0, 7.0)]);
+            line(&[(6.2, 2.4), (9.8, 2.4)]);
+            line(&[(8.0, 7.0), (3.4, 13.2)]);
+            line(&[(8.0, 7.0), (12.6, 13.2)]);
+            line(&[(4.6, 10.4), (11.4, 10.4)]);
+            line(&[(3.4, 13.2), (12.6, 13.2)]);
         }
         Icon::Pin => {
             // Канцелярская кнопка: шляпка, юбка и игла.

@@ -5,8 +5,7 @@ use std::time::Instant;
 
 use eframe::egui::scroll_area::ScrollBarVisibility;
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Color32, Layout, RichText, Sense, Shadow, Stroke, StrokeKind,
-    Ui,
+    self, pos2, vec2, Align, Align2, Layout, RichText, Sense, Shadow, Stroke, StrokeKind, Ui,
 };
 use workspace_core::{dir_is_empty, has_manifest, Workspace};
 
@@ -149,7 +148,30 @@ impl Hub {
                 .font(theme::ui(13.0, 500))
                 .color(TEXT_FAINT),
         );
-        ui.add_space(28.0);
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|ui| {
+            for mode in theme::Mode::ALL {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(15.0, 15.0), egui::Sense::hover());
+                icons::paint(
+                    ui.painter(),
+                    egui::Rect::from_center_size(rect.center(), egui::vec2(14.0, 14.0)),
+                    Icon::from_mode(mode),
+                    theme::mode_accent(mode),
+                );
+                ui.label(
+                    RichText::new(mode.label())
+                        .font(theme::ui(11.5, 500))
+                        .color(theme::mode_text(mode)),
+                );
+                ui.add_space(6.0);
+            }
+        });
+        theme::faint(
+            ui,
+            "Анализ сырья открывается внутри рабочей папки, как и другие расчёты.",
+        );
+        ui.add_space(20.0);
         ui.label(
             RichText::new("Создайте папку или откройте недавнюю.")
                 .font(theme::ui(14.0, 400))
@@ -352,7 +374,7 @@ impl Hub {
         let mut cancel = false;
         let modal = egui::Modal::new(egui::Id::unique("hub-init-modal"))
             .frame(theme::modal_frame())
-            .backdrop_color(Color32::from_black_alpha(150))
+            .backdrop_color(theme::backdrop())
             .show(ctx, |ui| {
                 ui.set_width(440.0);
                 ui.set_opacity(progress);

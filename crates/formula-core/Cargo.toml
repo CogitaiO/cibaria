@@ -1,0 +1,12 @@
+[package]
+name = "formula-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cibaria: чистые числовые примитивы для лабораторных расчётов"
+
+[lib]
+name = "formula_core"
+path = "src/lib.rs"
+
+[dependencies]

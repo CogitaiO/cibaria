@@ -15,6 +15,7 @@ embed-resource = "3"
 [dependencies]
 amino-core = { workspace = true }
 bread-core = { workspace = true }
+lab-core = { workspace = true }
 workspace-core = { workspace = true }
 eframe = { version = "0.37", default-features = false, features = [
     "glow",

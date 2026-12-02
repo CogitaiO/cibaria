@@ -5,13 +5,14 @@ use std::path::Path;
 use std::time::Instant;
 
 use bread_core::{store, Model};
-use eframe::egui::{self, Align, Color32, Layout, RichText, Ui};
+use eframe::egui::{self, Align, Layout, RichText, Ui};
 use workspace_core::{Calculation, DocumentEntry, DocumentKind, Workspace as Folder};
 
 use crate::amino::AminoState;
 use crate::bread::BreadState;
 use crate::canvas::{self, Canvas, CanvasMode, CanvasUiState};
 use crate::icons::{self, Icon};
+use crate::lab::{self, LabAction, LabState};
 use crate::recipes::UserRecipes;
 use crate::theme::{self, Mode, ACCENT_TEXT, DANGER, TEXT_DIM, TEXT_FAINT, WARNING};
 
@@ -23,6 +24,7 @@ pub enum WorkspaceAction {
 pub enum DocumentState {
     Amino(Box<AminoState>),
     Bread(Box<BreadState>),
+    Lab(Box<LabState>),
 }
 
 impl DocumentState {
@@ -30,6 +32,15 @@ impl DocumentState {
         match self {
             Self::Amino(state) => state.title(),
             Self::Bread(state) => state.title(),
+            Self::Lab(state) => state.title(),
+        }
+    }
+
+    fn subtitle(&self) -> String {
+        match self {
+            Self::Amino(_) => DocumentKind::Amino.label().to_string(),
+            Self::Bread(_) => DocumentKind::Bread.label().to_string(),
+            Self::Lab(state) => state.work_title().to_string(),
         }
     }
 
@@ -37,6 +48,7 @@ impl DocumentState {
         match self {
             Self::Amino(_) => DocumentKind::Amino,
             Self::Bread(_) => DocumentKind::Bread,
+            Self::Lab(_) => DocumentKind::Lab,
         }
     }
 
@@ -44,6 +56,7 @@ impl DocumentState {
         match self {
             Self::Amino(_) => Mode::Amino,
             Self::Bread(_) => Mode::Bread,
+            Self::Lab(_) => Mode::Lab,
         }
     }
 
@@ -51,6 +64,7 @@ impl DocumentState {
         match self {
             Self::Amino(state) => state.is_dirty(),
             Self::Bread(state) => state.is_dirty(),
+            Self::Lab(state) => state.is_dirty(),
         }
     }
 
@@ -58,6 +72,7 @@ impl DocumentState {
         match self {
             Self::Amino(state) => state.key_result(),
             Self::Bread(state) => state.key_result(),
+            Self::Lab(state) => Some(state.key_result()),
         }
     }
 
@@ -65,6 +80,7 @@ impl DocumentState {
         match self {
             Self::Amino(state) => state.mark_clean(),
             Self::Bread(state) => state.mark_clean(),
+            Self::Lab(state) => state.mark_clean(),
         }
     }
 
@@ -73,6 +89,7 @@ impl DocumentState {
         match self {
             Self::Amino(state) => state.set_title(title),
             Self::Bread(state) => state.set_title(title),
+            Self::Lab(state) => state.set_title(title),
         }
     }
 
@@ -80,6 +97,7 @@ impl DocumentState {
         match self {
             Self::Amino(state) => Ok(Calculation::Amino(state.document()?)),
             Self::Bread(state) => Ok(Calculation::Bread(state.document_for_workspace()?)),
+            Self::Lab(state) => Ok(Calculation::Lab(state.document()?)),
         }
     }
 }
@@ -103,6 +121,18 @@ struct DocumentRename {
     error: Option<String>,
 }
 
+#[derive(Clone, Debug, Default)]
+struct ClosedPin {
+    key_result: Option<String>,
+    work_title: Option<String>,
+}
+
+struct LabCreate {
+    selected: String,
+    error: Option<String>,
+    opened_at: Instant,
+}
+
 pub struct WorkspaceState {
     pub folder: Folder,
     pub documents: Vec<Document>,
@@ -111,7 +141,7 @@ pub struct WorkspaceState {
     pub model_revision: u64,
     canvas: Canvas,
     canvas_ui: CanvasUiState,
-    closed_results: HashMap<String, Option<String>>,
+    closed_results: HashMap<String, ClosedPin>,
     error: Option<String>,
     save_error: Option<String>,
     back_pending: bool,
@@ -126,6 +156,8 @@ pub struct WorkspaceState {
     rename_focus: bool,
     rename_error: Option<String>,
     document_rename: Option<DocumentRename>,
+    lab_create: Option<LabCreate>,
+    new_calc_modal: Option<Instant>,
 }
 
 impl WorkspaceState {
@@ -133,21 +165,39 @@ impl WorkspaceState {
         let folder = Folder::open(path)?;
         let model = store::load_or_create(&folder.model_path()?)?;
         let mut documents = Vec::new();
+        let mut open_errors = Vec::new();
         for entry in folder.manifest.documents.clone() {
-            let document = folder
-                .read_document(&entry)
-                .map_err(|error| format!("не удалось открыть «{}»: {error}", entry.title))?;
+            let document = match folder.read_document(&entry) {
+                Ok(document) => document,
+                Err(error) => {
+                    open_errors.push(format!("«{}»: {error}", entry.title));
+                    continue;
+                }
+            };
             let state = match document {
                 Calculation::Amino(document) => {
                     let mut state = AminoState::new();
-                    state.apply_document(&document)?;
+                    if let Err(error) = state.apply_document(&document) {
+                        open_errors.push(format!("«{}»: {error}", entry.title));
+                        continue;
+                    }
                     DocumentState::Amino(Box::new(state))
                 }
                 Calculation::Bread(document) => {
                     let mut state = BreadState::with_model(model.clone());
-                    state.apply_workspace_document(document)?;
+                    if let Err(error) = state.apply_workspace_document(document) {
+                        open_errors.push(format!("«{}»: {error}", entry.title));
+                        continue;
+                    }
                     DocumentState::Bread(Box::new(state))
                 }
+                Calculation::Lab(document) => match LabState::from_document(&document) {
+                    Ok(state) => DocumentState::Lab(Box::new(state)),
+                    Err(error) => {
+                        open_errors.push(format!("«{}»: {error}", entry.title));
+                        continue;
+                    }
+                },
             };
             documents.push(Document { entry, state });
         }
@@ -156,7 +206,7 @@ impl WorkspaceState {
         // явного изменения полотна (v1 и повреждённый canvas остаются как есть).
         canvas.sync(&folder.manifest.documents);
         let active = 0;
-        Ok(Self {
+        let workspace = Self {
             folder,
             documents,
             active,
@@ -165,7 +215,11 @@ impl WorkspaceState {
             canvas,
             canvas_ui: CanvasUiState::new(!found),
             closed_results: HashMap::new(),
-            error: None,
+            error: if open_errors.is_empty() {
+                None
+            } else {
+                Some(open_errors.join("\n"))
+            },
             save_error: None,
             back_pending: false,
             close_pending: false,
@@ -179,7 +233,10 @@ impl WorkspaceState {
             rename_focus: false,
             rename_error: None,
             document_rename: None,
-        })
+            lab_create: None,
+            new_calc_modal: None,
+        };
+        Ok(workspace)
     }
 
     pub fn save_all(&mut self) -> Result<(), String> {
@@ -278,17 +335,22 @@ impl WorkspaceState {
                     canvas::PinCard {
                         id: entry.id.clone(),
                         title: document.state.title(),
+                        subtitle: document.state.subtitle(),
                         kind: entry.kind,
                         key_result: document.state.key_result(),
                         dirty: document.state.is_dirty(),
                         open: true,
                     }
                 } else {
+                    let cached = self.closed_results.get(&entry.id);
                     canvas::PinCard {
                         id: entry.id.clone(),
                         title: entry.title.clone(),
+                        subtitle: cached
+                            .and_then(|pin| pin.work_title.clone())
+                            .unwrap_or_else(|| entry.kind.label().to_string()),
                         kind: entry.kind,
-                        key_result: self.closed_results.get(&entry.id).cloned().flatten(),
+                        key_result: cached.and_then(|pin| pin.key_result.clone()),
                         dirty: false,
                         open: false,
                     }
@@ -379,6 +441,7 @@ impl WorkspaceState {
         match &mut calculation {
             Calculation::Amino(document) => document.name = name.to_string(),
             Calculation::Bread(document) => document.name = name.to_string(),
+            Calculation::Lab(document) => document.name = name.to_string(),
         }
         self.folder.write_document(&entry, &calculation)?;
         if let Some(entry) = self
@@ -416,18 +479,36 @@ impl WorkspaceState {
         }
     }
 
-    fn closed_key_result(&self, entry: &DocumentEntry) -> Option<String> {
-        let calculation = self.folder.read_document(entry).ok()?;
+    fn closed_key_result(&self, entry: &DocumentEntry) -> ClosedPin {
+        let Ok(calculation) = self.folder.read_document(entry) else {
+            return ClosedPin::default();
+        };
         match calculation {
             Calculation::Amino(document) => {
-                let result = amino_core::calculate(&document.to_input()).ok()?;
-                Some(canvas::amino_summary(&result))
+                let result = amino_core::calculate(&document.to_input()).ok();
+                ClosedPin {
+                    key_result: result.as_ref().map(canvas::amino_summary),
+                    work_title: None,
+                }
             }
             Calculation::Bread(document) => {
                 let mut state = BreadState::with_model(self.model.clone());
-                state.apply_workspace_document(document).ok()?;
-                state.key_result()
+                let key_result = state
+                    .apply_workspace_document(document)
+                    .ok()
+                    .and_then(|_| state.key_result());
+                ClosedPin {
+                    key_result,
+                    work_title: None,
+                }
             }
+            Calculation::Lab(document) => match lab::preview(&document) {
+                Ok(preview) => ClosedPin {
+                    key_result: Some(preview.key_result),
+                    work_title: Some(preview.work_title),
+                },
+                Err(_) => ClosedPin::default(),
+            },
         }
     }
 
@@ -460,6 +541,10 @@ impl WorkspaceState {
                 state.set_model_revision(self.model_revision);
                 DocumentState::Bread(Box::new(state))
             }
+            DocumentKind::Lab => {
+                self.open_lab_create();
+                return;
+            }
         };
         let base = state.title();
         let mut title = base.clone();
@@ -481,6 +566,7 @@ impl WorkspaceState {
         match &mut state {
             DocumentState::Amino(state) => state.set_title(title),
             DocumentState::Bread(state) => state.set_title(title),
+            DocumentState::Lab(state) => state.set_title(title),
         }
         let calculation = match state.calculation() {
             Ok(calculation) => calculation,
@@ -503,6 +589,64 @@ impl WorkspaceState {
         self.documents.push(Document { entry, state });
         self.active = self.documents.len() - 1;
         self.sync_canvas();
+    }
+
+    fn open_lab_create(&mut self) {
+        match lab::registry() {
+            Ok(registry) => {
+                let Some(work) = registry.works().first() else {
+                    self.error = Some("В реестре нет ни одной лабораторной работы".to_string());
+                    return;
+                };
+                self.lab_create = Some(LabCreate {
+                    selected: work.id.clone(),
+                    error: None,
+                    opened_at: Instant::now(),
+                });
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn create_lab_document(&mut self, work_id: &str) -> Result<(), String> {
+        let registry = lab::registry()?;
+        let work = registry
+            .work(work_id)
+            .cloned()
+            .ok_or_else(|| format!("неизвестная лабораторная работа «{work_id}»"))?;
+        let base = work.title.clone();
+        let mut title = base.clone();
+        let mut suffix = 2;
+        while self
+            .documents
+            .iter()
+            .any(|document| document.state.title() == title)
+            || self
+                .folder
+                .manifest
+                .documents
+                .iter()
+                .any(|entry| entry.title == title)
+        {
+            title = format!("{base} ({suffix})");
+            suffix += 1;
+        }
+
+        let mut state = LabState::new(work, title.clone());
+        let calculation = Calculation::Lab(state.document()?);
+        let mut entry = DocumentEntry::new(DocumentKind::Lab, title);
+        entry.title = calculation.title().to_string();
+        self.folder.write_document(&entry, &calculation)?;
+        self.folder.add_document(entry.clone())?;
+        state.mark_clean();
+        self.documents.push(Document {
+            entry,
+            state: DocumentState::Lab(Box::new(state)),
+        });
+        self.active = self.documents.len() - 1;
+        self.sync_canvas();
+        Ok(())
     }
 
     fn sync_shared_model(&mut self) {
@@ -626,8 +770,13 @@ impl WorkspaceState {
             changed |= document.groups.len() != before;
             let mut preview = BreadState::with_model(self.model.clone());
             if preview.apply_workspace_document(document.clone()).is_ok() {
-                self.closed_results
-                    .insert(entry.id.clone(), preview.key_result());
+                self.closed_results.insert(
+                    entry.id.clone(),
+                    ClosedPin {
+                        key_result: preview.key_result(),
+                        work_title: None,
+                    },
+                );
             }
             if changed {
                 self.folder
@@ -715,6 +864,9 @@ impl WorkspaceState {
                 state.set_model_revision(self.model_revision);
                 DocumentState::Bread(Box::new(state))
             }
+            Calculation::Lab(document) => {
+                DocumentState::Lab(Box::new(LabState::from_document(&document)?))
+            }
         };
         self.documents.push(Document {
             entry: entry.clone(),
@@ -752,20 +904,31 @@ impl WorkspaceState {
             self.exit_opened_at = Instant::now();
         }
 
-        let modal_open = self.back_pending
+        let mut modal_open = self.back_pending
             || self.close_pending
             || self.tab_close.is_some()
             || self.open_modal
             || self.rename_pending
             || self.document_rename.is_some()
+            || self.lab_create.is_some()
+            || self.new_calc_modal.is_some()
             || self.canvas_ui.modal_open();
-        let (save, save_report, enter) = ctx.input(|input| {
+        let (save, save_report, enter, new_calc, close_shortcut) = ctx.input(|input| {
             (
                 input.modifiers.command && input.key_pressed(egui::Key::S),
                 input.modifiers.command && input.modifiers.shift && input.key_pressed(egui::Key::S),
                 input.key_pressed(egui::Key::Enter),
+                input.modifiers.command && input.key_pressed(egui::Key::N),
+                input.modifiers.command && input.key_pressed(egui::Key::W),
             )
         });
+        if new_calc && !modal_open {
+            self.new_calc_modal = Some(Instant::now());
+            modal_open = true;
+        }
+        if close_shortcut && !modal_open && !self.documents.is_empty() {
+            self.request_close_tab(self.active, ctx);
+        }
         if !modal_open && self.canvas.view.mode == CanvasMode::Canvas {
             // Ctrl+0 у egui сбрасывает масштаб интерфейса; на полотне
             // забираем сочетание себе.
@@ -796,6 +959,7 @@ impl WorkspaceState {
             {
                 Some(DocumentState::Amino(state)) => state.save_report(ctx),
                 Some(DocumentState::Bread(state)) => state.save_txt(ctx),
+                Some(DocumentState::Lab(state)) => state.save_txt(ctx),
                 None => {}
             }
         } else if save && !modal_open {
@@ -810,6 +974,10 @@ impl WorkspaceState {
             {
                 Some(DocumentState::Amino(state)) => state.recalc(),
                 Some(DocumentState::Bread(state)) => state.recalc_from_ui(),
+                Some(DocumentState::Lab(state)) => {
+                    state.recalculate();
+                    ctx.request_repaint();
+                }
                 None => {}
             }
         }
@@ -817,6 +985,7 @@ impl WorkspaceState {
         let mut back = false;
         let mut activate = None;
         let mut new_kind = None;
+        let mut new_lab = false;
         let mut save_clicked = false;
         let mut close_tab_request = None;
         let mut reopen: Option<DocumentEntry> = None;
@@ -993,6 +1162,10 @@ impl WorkspaceState {
                                     new_kind = Some(DocumentKind::Bread);
                                     ui.close();
                                 }
+                                if ui.button("Анализ сырья").clicked() {
+                                    new_lab = true;
+                                    ui.close();
+                                }
                             });
                         });
                     });
@@ -1013,6 +1186,9 @@ impl WorkspaceState {
                         match self.documents.get(self.active).map(|d| d.state.kind()) {
                             Some(DocumentKind::Amino) | Some(DocumentKind::Bread) => {
                                 "Ctrl+S: сохранить · Ctrl+Shift+S: отчёт · Enter: пересчёт · Tab: переходы"
+                            }
+                            Some(DocumentKind::Lab) => {
+                                "Ctrl+S: сохранить · Ctrl+Shift+S: TXT · Enter: пересчёт · Tab: переходы"
                             }
                             None => "Создайте первый расчёт в этой папке",
                         }
@@ -1041,9 +1217,19 @@ impl WorkspaceState {
                     match &mut self.documents[self.active].state {
                         DocumentState::Amino(state) => state.ui(ui, ctx, recipes),
                         DocumentState::Bread(state) => state.ui(ui, ctx, recipes),
+                        DocumentState::Lab(state) => {
+                            if let LabAction::Create(work) = state.ui(ui, ctx) {
+                                if let Err(error) = self.create_lab_document(&work) {
+                                    self.report_error(ctx, error);
+                                } else {
+                                    crate::toast::success(ctx, "Лабораторный расчёт создан");
+                                    ctx.request_repaint();
+                                }
+                            }
+                        }
                     }
                 } else {
-                    self.empty_workspace(ui, &mut new_kind);
+                    self.empty_workspace(ui, &mut new_kind, &mut new_lab);
                 }
             });
 
@@ -1097,6 +1283,10 @@ impl WorkspaceState {
             crate::toast::success(ctx, "Расчёт создан");
             ctx.request_repaint();
         }
+        if new_lab {
+            self.open_lab_create();
+            ctx.request_repaint();
+        }
         if let Some(entry) = reopen {
             match self.reopen_document(&entry) {
                 Ok(()) => {
@@ -1129,6 +1319,12 @@ impl WorkspaceState {
         }
         if self.document_rename.is_some() {
             self.document_rename_ui(ctx);
+        }
+        if self.lab_create.is_some() {
+            self.lab_create_ui(ctx);
+        }
+        if self.new_calc_modal.is_some() {
+            self.new_calc_ui(ctx);
         }
         WorkspaceAction::None
     }
@@ -1192,7 +1388,7 @@ impl WorkspaceState {
         let mut cancel = false;
         let modal = egui::Modal::new(egui::Id::unique("close-tab-modal"))
             .frame(theme::modal_frame())
-            .backdrop_color(Color32::from_black_alpha(150))
+            .backdrop_color(theme::backdrop())
             .show(ctx, |ui| {
                 ui.set_width(460.0);
                 ui.set_opacity(progress);
@@ -1279,7 +1475,7 @@ impl WorkspaceState {
         let mut cancel = false;
         let modal = egui::Modal::new(egui::Id::unique("unsaved-modal"))
             .frame(theme::modal_frame())
-            .backdrop_color(Color32::from_black_alpha(150))
+            .backdrop_color(theme::backdrop())
             .show(ctx, |ui| {
                 ui.set_width(470.0);
                 ui.set_opacity(progress);
@@ -1408,7 +1604,7 @@ impl WorkspaceState {
         let mut cancel = false;
         let modal = egui::Modal::new(egui::Id::unique("rename-folder-modal"))
             .frame(theme::modal_frame())
-            .backdrop_color(Color32::from_black_alpha(150))
+            .backdrop_color(theme::backdrop())
             .show(ctx, |ui| {
                 ui.set_width(470.0);
                 ui.set_opacity(progress);
@@ -1475,7 +1671,7 @@ impl WorkspaceState {
         let mut cancel = false;
         let modal = egui::Modal::new(egui::Id::unique("rename-calculation-modal"))
             .frame(theme::modal_frame())
-            .backdrop_color(Color32::from_black_alpha(150))
+            .backdrop_color(theme::backdrop())
             .show(ctx, |ui| {
                 ui.set_width(470.0);
                 ui.set_opacity(progress);
@@ -1552,7 +1748,7 @@ impl WorkspaceState {
         let mut close = false;
         let modal = egui::Modal::new(egui::Id::unique("open-calculation-modal"))
             .frame(theme::modal_frame())
-            .backdrop_color(Color32::from_black_alpha(150))
+            .backdrop_color(theme::backdrop())
             .show(ctx, |ui| {
                 ui.set_width(470.0);
                 ui.set_opacity(progress);
@@ -1565,6 +1761,7 @@ impl WorkspaceState {
                     let mode = match entry.kind {
                         DocumentKind::Amino => Mode::Amino,
                         DocumentKind::Bread => Mode::Bread,
+                        DocumentKind::Lab => Mode::Lab,
                     };
                     let card = theme::mode_card(ui, ui.available_width(), mode, &entry.title);
                     if card.clicked() {
@@ -1597,7 +1794,178 @@ impl WorkspaceState {
         }
     }
 
-    fn empty_workspace(&mut self, ui: &mut Ui, new_kind: &mut Option<DocumentKind>) {
+    fn new_calc_ui(&mut self, ctx: &egui::Context) {
+        let Some(opened_at) = self.new_calc_modal.take() else {
+            return;
+        };
+        let progress = theme::overlay_progress(opened_at);
+        if progress < 1.0 {
+            ctx.request_repaint();
+        }
+        let mut chosen = None;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::unique("new-calc-modal"))
+            .frame(theme::modal_frame())
+            .backdrop_color(theme::backdrop())
+            .show(ctx, |ui| {
+                ui.set_width(470.0);
+                ui.set_opacity(progress);
+                ui.add_space((1.0 - progress) * 8.0);
+                ui.label(RichText::new("Новый расчёт").font(theme::display(24.0)));
+                theme::faint(ui, "Выберите режим. Файл появится только после создания.");
+                ui.add_space(10.0);
+                for (mode, subtitle) in [
+                    (Mode::Amino, "аминокислотный скор и БЦ"),
+                    (Mode::Bread, "рецептура, выход и потери"),
+                    (Mode::Lab, "лабораторный анализ сырья"),
+                ] {
+                    if theme::mode_card(ui, ui.available_width(), mode, subtitle).clicked() {
+                        chosen = Some(mode);
+                    }
+                    ui.add_space(6.0);
+                }
+                ui.add_space(4.0);
+                if ui.add(theme::action("Отмена")).clicked() {
+                    cancel = true;
+                }
+            });
+        if modal.should_close() {
+            cancel = true;
+        }
+        if let Some(mode) = chosen {
+            match mode {
+                Mode::Amino => {
+                    self.new_document(DocumentKind::Amino);
+                    crate::toast::success(ctx, "Расчёт создан");
+                    ctx.request_repaint();
+                }
+                Mode::Bread => {
+                    self.new_document(DocumentKind::Bread);
+                    crate::toast::success(ctx, "Расчёт создан");
+                    ctx.request_repaint();
+                }
+                Mode::Lab => self.open_lab_create(),
+            }
+        } else if !cancel {
+            self.new_calc_modal = Some(opened_at);
+        }
+    }
+
+    fn lab_create_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut state) = self.lab_create.take() else {
+            return;
+        };
+        let progress = theme::overlay_progress(state.opened_at);
+        if progress < 1.0 {
+            ctx.request_repaint();
+        }
+        let mut create = false;
+        let mut cancel = false;
+        let registry = lab::registry();
+        let modal = egui::Modal::new(egui::Id::unique("lab-create-modal"))
+            .frame(theme::modal_frame())
+            .backdrop_color(theme::backdrop())
+            .show(ctx, |ui| {
+                ui.set_width(560.0);
+                ui.set_opacity(progress);
+                ui.add_space((1.0 - progress) * 8.0);
+                ui.label(RichText::new("Новый лабораторный расчёт").font(theme::display(24.0)));
+                theme::faint(
+                    ui,
+                    "Слева — работа, справа — выбранная методика. Файл создаётся только кнопкой.",
+                );
+                ui.add_space(10.0);
+                match &registry {
+                    Ok(registry) => {
+                        ui.horizontal_top(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(250.0);
+                                for work in registry.works() {
+                                    let selected = state.selected == work.id;
+                                    if theme::mode_choice(
+                                        ui,
+                                        ui.available_width(),
+                                        Mode::Lab,
+                                        &work.title,
+                                        &format!("Работа {}", work.code),
+                                        selected,
+                                    )
+                                    .clicked()
+                                    {
+                                        state.selected = work.id.clone();
+                                    }
+                                    ui.add_space(4.0);
+                                }
+                            });
+                            ui.add_space(14.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(ui.available_width());
+                                if let Some(work) = registry.work(&state.selected) {
+                                    ui.label(
+                                        RichText::new(&work.title)
+                                            .font(theme::ui(16.0, 600))
+                                            .color(ACCENT_TEXT.resolve()),
+                                    );
+                                    theme::faint(ui, format!("Работа {}", work.code));
+                                    ui.add_space(6.0);
+                                    for reference in &work.reference {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{}: {}",
+                                                reference.title, reference.body
+                                            ))
+                                            .font(theme::ui(11.5, 400))
+                                            .color(TEXT_DIM.resolve()),
+                                        );
+                                    }
+                                }
+                                ui.add_space(12.0);
+                                if ui
+                                    .add(theme::primary("Создать расчёт").icon(Icon::Plus))
+                                    .clicked()
+                                {
+                                    create = true;
+                                }
+                            });
+                        });
+                    }
+                    Err(error) => theme::error_banner(ui, error),
+                }
+                if let Some(error) = &state.error {
+                    ui.add_space(8.0);
+                    theme::error_banner(ui, error);
+                }
+                ui.add_space(10.0);
+                if ui.add(theme::action("Отмена")).clicked() {
+                    cancel = true;
+                }
+            });
+        if modal.should_close() {
+            cancel = true;
+        }
+        if create {
+            match self.create_lab_document(&state.selected) {
+                Ok(()) => {
+                    crate::toast::success(ctx, "Лабораторный расчёт создан");
+                    self.lab_create = None;
+                    ctx.request_repaint();
+                }
+                Err(error) => {
+                    state.error = Some(error);
+                    self.lab_create = Some(state);
+                }
+            }
+        } else if !cancel {
+            self.lab_create = Some(state);
+        }
+    }
+
+    fn empty_workspace(
+        &mut self,
+        ui: &mut Ui,
+        new_kind: &mut Option<DocumentKind>,
+        new_lab: &mut bool,
+    ) {
         theme::paint_atmosphere(ui.painter(), ui.max_rect());
         let closed = self.closed_entries();
         let has_closed = !closed.is_empty();
@@ -1630,7 +1998,7 @@ impl WorkspaceState {
                         if has_closed {
                             "Расчёты остались в папке. Откройте нужный или создайте новый."
                         } else {
-                            "Добавьте расчёт КРАС/БЦ или BreadCalc. Документы сохраняются отдельно."
+                            "Добавьте расчёт КРАС/БЦ, BreadCalc или анализ сырья. Документы сохраняются отдельно."
                         },
                     );
                     ui.add_space(16.0);
@@ -1688,6 +2056,16 @@ impl WorkspaceState {
                             }
                         });
                     }
+                    ui.add_space(8.0);
+                    let lab = theme::mode_card(
+                        ui,
+                        ui.available_width(),
+                        Mode::Lab,
+                        "анализ сырья: влага, экстракт, кислотность, цвет",
+                    );
+                    if lab.clicked() {
+                        *new_lab = true;
+                    }
                     ui.add_space(10.0);
                 });
             });
@@ -1738,6 +2116,82 @@ mod tests {
 
         assert!(workspace.rename_folder("   ").is_err());
         assert_eq!(workspace.folder.manifest.name, "Новое имя");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn lab_document_opens_closes_and_reopens() {
+        let root = temp_dir("lab-open");
+        Folder::init(&root, "Лаборатория", true).unwrap();
+        let mut folder = Folder::open(&root).unwrap();
+        let entry = DocumentEntry::new(DocumentKind::Lab, "Образец 1");
+        let mut input = lab_core::WorkInput::new();
+        input
+            .set_common("malt_type", lab_core::Value::Choice("fermented".into()))
+            .set_common("d_wort", lab_core::Value::Number(1.01968))
+            .set_block("w2.2", "method", lab_core::Value::Choice("cold".into()))
+            .set_block("w2.3", "V", lab_core::Value::Number(1.0))
+            .set_block("w2.4", "V1", lab_core::Value::Number(1.0))
+            .set_block("w2.4", "V2", lab_core::Value::Number(10.0));
+        input.series_row(
+            "w2.1",
+            "weighings",
+            lab_core::SeriesRow::from_pairs([
+                ("m_empty", 20.0),
+                ("m_before", 25.0),
+                ("m_after", 24.5),
+            ]),
+        );
+        let document = workspace_core::LabDocument::from_work_input("w2", "Образец 1", &input);
+        folder
+            .write_document(&entry, &Calculation::Lab(document))
+            .unwrap();
+        folder.add_document(entry.clone()).unwrap();
+        assert!(!root.join("canvas.json").exists());
+
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        assert_eq!(workspace.documents.len(), 1);
+        assert_eq!(workspace.documents[0].state.kind(), DocumentKind::Lab);
+        assert_eq!(workspace.documents[0].state.title(), "Образец 1");
+        assert!(workspace.documents[0]
+            .state
+            .key_result()
+            .unwrap()
+            .contains("59,1"));
+        assert!(workspace.closed_entries().is_empty());
+        assert_eq!(workspace.folder.manifest.version, 2);
+        let pins = workspace.pin_cards();
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].subtitle, "Солод ржаной сухой");
+        assert!(!root.join("canvas.json").exists());
+
+        workspace.remove_open(0);
+        assert!(workspace.documents.is_empty());
+        assert_eq!(workspace.closed_entries().len(), 1);
+        let closed = workspace.closed_results.get(&entry.id).unwrap();
+        assert!(closed.key_result.as_deref().unwrap_or("").contains("59,1"));
+        assert_eq!(closed.work_title.as_deref(), Some("Солод ржаной сухой"));
+
+        workspace.reopen_document(&entry).unwrap();
+        assert_eq!(workspace.documents.len(), 1);
+        assert_eq!(workspace.documents[0].state.title(), "Образец 1");
+        workspace
+            .rename_document(&entry.id, "Новый образец")
+            .unwrap();
+        let renamed = workspace.folder.read_document(&entry).unwrap();
+        assert_eq!(renamed.title(), "Новый образец");
+        let stored = workspace
+            .folder
+            .manifest
+            .documents
+            .iter()
+            .find(|entry| entry.id == workspace.documents[0].entry.id)
+            .unwrap();
+        assert_eq!(stored.title, "Новый образец");
+
+        workspace.new_document(DocumentKind::Lab);
+        assert!(workspace.lab_create.is_some());
+        assert_eq!(workspace.folder.manifest.documents.len(), 1);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -1800,6 +2254,92 @@ mod tests {
             };
             assert!(state.model().find_param("Kz").is_some());
         }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn lab_creation_is_explicit_and_supports_many_samples() {
+        let root = temp_dir("lab-create");
+        Folder::init(&root, "Лаборатория", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        assert_eq!(workspace.folder.manifest.version, 1);
+        assert_eq!(workspace.folder.manifest.documents.len(), 0);
+        assert!(!root.join("canvas.json").exists());
+
+        workspace.new_document(DocumentKind::Lab);
+        assert!(workspace.lab_create.is_some());
+        assert!(workspace.documents.is_empty());
+        assert_eq!(workspace.folder.manifest.documents.len(), 0);
+        workspace.lab_create = None;
+
+        workspace.create_lab_document("w2").unwrap();
+        assert_eq!(workspace.documents.len(), 1);
+        assert_eq!(workspace.documents[0].state.kind(), DocumentKind::Lab);
+        assert_eq!(workspace.documents[0].state.title(), "Солод ржаной сухой");
+        assert_eq!(
+            workspace.documents[0].state.key_result().as_deref(),
+            Some("—")
+        );
+        assert_eq!(workspace.folder.manifest.version, 2);
+        let first = workspace.folder.manifest.documents[0].clone();
+        assert_eq!(first.kind, DocumentKind::Lab);
+        assert!(workspace.folder.document_path(&first).unwrap().exists());
+        assert!(root.join("canvas.json").exists());
+
+        workspace.create_lab_document("w2").unwrap();
+        assert_eq!(workspace.documents.len(), 2);
+        assert_eq!(
+            workspace.documents[1].state.title(),
+            "Солод ржаной сухой (2)"
+        );
+        assert_eq!(workspace.folder.manifest.documents.len(), 2);
+        assert_eq!(workspace.pin_cards().len(), 2);
+        assert!(workspace
+            .pin_cards()
+            .iter()
+            .all(|pin| pin.subtitle == "Солод ржаной сухой"));
+        workspace.save_document(0).unwrap();
+        workspace.save_document(1).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn invalid_lab_document_does_not_block_other_documents() {
+        let root = temp_dir("lab-invalid");
+        Folder::init(&root, "Лаборатория", true).unwrap();
+        let mut folder = Folder::open(&root).unwrap();
+        let valid_entry = DocumentEntry::new(DocumentKind::Amino, "Горох");
+        let valid = workspace_core::AminoDocument::from_input(&amino_core::Input {
+            name: "Горох".into(),
+            protein_per_100g: 20.5,
+            amounts_mg_per_100g: [1010.0, 1090.0, 1650.0, 1550.0, 455.0, 840.0, 260.0, 1700.0],
+        });
+        folder
+            .write_document(&valid_entry, &Calculation::Amino(valid))
+            .unwrap();
+        folder.add_document(valid_entry).unwrap();
+
+        let bad_entry = DocumentEntry::new(DocumentKind::Lab, "Плохой образец");
+        let bad_path = folder.document_path(&bad_entry).unwrap();
+        std::fs::create_dir_all(bad_path.parent().unwrap()).unwrap();
+        let raw = r#"{"version":1,"work":"w9","name":"Плохой образец","common":{},"blocks":{}}"#;
+        std::fs::write(&bad_path, raw).unwrap();
+        folder.add_document(bad_entry.clone()).unwrap();
+
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        assert_eq!(workspace.documents.len(), 1);
+        assert_eq!(workspace.documents[0].state.kind(), DocumentKind::Amino);
+        let error = workspace.error.clone().unwrap_or_default();
+        assert!(error.contains("Плохой образец"), "{error}");
+        assert!(error.contains("неизвестная лабораторная работа"), "{error}");
+        assert_eq!(workspace.folder.manifest.documents.len(), 2);
+        assert!(workspace
+            .closed_entries()
+            .iter()
+            .any(|entry| entry.id == bad_entry.id));
+        let reopen = workspace.open_document_by_id(&bad_entry.id).unwrap_err();
+        assert!(reopen.contains("Плохой образец"), "{reopen}");
+        assert_eq!(std::fs::read_to_string(&bad_path).unwrap(), raw);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -2095,6 +2635,174 @@ mod tests {
             workspace.rename_document(&second_id, &second_title).is_ok(),
             "переименование в собственное имя — no-op"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn ctrl_w_closes_clean_active_tab() {
+        let root = temp_dir("ctrl-w");
+        Folder::init(&root, "Закрытие", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.new_document(DocumentKind::Amino);
+        assert_eq!(workspace.documents.len(), 1);
+        let mut recipes = UserRecipes::default();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let modifiers = egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1280.0, 820.0),
+            )),
+            events: vec![
+                egui::Event::ModifiersChanged(modifiers),
+                egui::Event::Key {
+                    key: egui::Key::W,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+            ],
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            let _ = workspace.ui(ui, &ctx, &mut recipes);
+        });
+        output.drop_without_applying_deltas();
+        assert!(workspace.documents.is_empty());
+        assert_eq!(workspace.folder.manifest.documents.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn lab_create_modal_escape_does_not_create_file() {
+        let root = temp_dir("lab-create-modal");
+        Folder::init(&root, "Лаборатория", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.open_lab_create();
+        assert!(workspace.lab_create.is_some());
+        let mut recipes = UserRecipes::default();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 820.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            let _ = workspace.ui(ui, &ctx, &mut recipes);
+        });
+        output.drop_without_applying_deltas();
+        assert!(workspace.lab_create.is_some());
+        assert!(workspace.documents.is_empty());
+        assert_eq!(workspace.folder.manifest.documents.len(), 0);
+
+        let modifiers = egui::Modifiers::default();
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![
+                egui::Event::ModifiersChanged(modifiers),
+                egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+            ],
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            let _ = workspace.ui(ui, &ctx, &mut recipes);
+        });
+        output.drop_without_applying_deltas();
+        assert!(workspace.lab_create.is_none());
+        assert!(workspace.documents.is_empty());
+        assert_eq!(workspace.folder.manifest.documents.len(), 0);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn ctrl_n_opens_new_calculation_modal() {
+        let root = temp_dir("ctrl-n");
+        Folder::init(&root, "Новый расчёт", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        let mut recipes = UserRecipes::default();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let modifiers = egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1280.0, 820.0),
+            )),
+            events: vec![
+                egui::Event::ModifiersChanged(modifiers),
+                egui::Event::Key {
+                    key: egui::Key::N,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+            ],
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            let _ = workspace.ui(ui, &ctx, &mut recipes);
+        });
+        output.drop_without_applying_deltas();
+        assert!(workspace.new_calc_modal.is_some());
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1280.0, 820.0),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            let _ = workspace.ui(ui, &ctx, &mut recipes);
+        });
+        output.drop_without_applying_deltas();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn lab_ui_smoke_wide_and_narrow() {
+        let root = temp_dir("lab-ui");
+        Folder::init(&root, "Лаборатория", true).unwrap();
+        let mut workspace = WorkspaceState::open(&root).unwrap();
+        workspace.create_lab_document("w2").unwrap();
+        let mut recipes = UserRecipes::default();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        for size in [egui::vec2(1280.0, 820.0), egui::vec2(900.0, 620.0)] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), size)),
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                let ctx = ui.ctx().clone();
+                let _ = workspace.ui(ui, &ctx, &mut recipes);
+            });
+            output.drop_without_applying_deltas();
+        }
+        assert_eq!(workspace.documents.len(), 1);
+        assert_eq!(workspace.documents[0].state.kind(), DocumentKind::Lab);
         let _ = std::fs::remove_dir_all(root);
     }
 

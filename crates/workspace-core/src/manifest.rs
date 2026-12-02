@@ -12,7 +12,8 @@ use crate::document::Calculation;
 use crate::fsutil::{read_limited, write_atomic};
 
 pub const WORKSPACE_FORMAT: &str = "cibaria-workspace";
-pub const MANIFEST_VERSION: u32 = 1;
+pub const MANIFEST_VERSION: u32 = 2;
+pub const MIN_MANIFEST_VERSION: u32 = 1;
 pub const MANIFEST_FILE: &str = "cibaria-workspace.json";
 pub const CALCULATIONS_DIR: &str = "calculations";
 pub const MODELS_DIR: &str = "models";
@@ -27,6 +28,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 pub enum DocumentKind {
     Amino,
     Bread,
+    Lab,
 }
 
 impl DocumentKind {
@@ -34,6 +36,7 @@ impl DocumentKind {
         match self {
             Self::Amino => "amino",
             Self::Bread => "bread",
+            Self::Lab => "lab",
         }
     }
 
@@ -41,6 +44,7 @@ impl DocumentKind {
         match self {
             Self::Amino => "КРАС и БЦ",
             Self::Bread => "BreadCalc",
+            Self::Lab => "Анализ сырья",
         }
     }
 
@@ -97,7 +101,7 @@ impl Manifest {
         let now = now_secs();
         Self {
             format: WORKSPACE_FORMAT.to_string(),
-            version: MANIFEST_VERSION,
+            version: MIN_MANIFEST_VERSION,
             name: name.into(),
             documents: Vec::new(),
             model: Some(format!("{MODELS_DIR}/{MODEL_FILE}")),
@@ -110,11 +114,19 @@ impl Manifest {
         if self.format != WORKSPACE_FORMAT {
             return Err("это не манифест Cibaria".into());
         }
-        if self.version != MANIFEST_VERSION {
+        if self.version < MIN_MANIFEST_VERSION || self.version > MANIFEST_VERSION {
             return Err(format!(
                 "неподдерживаемая версия рабочей папки: {}",
                 self.version
             ));
+        }
+        if self.version == MIN_MANIFEST_VERSION
+            && self
+                .documents
+                .iter()
+                .any(|entry| entry.kind == DocumentKind::Lab)
+        {
+            return Err("лабораторный расчёт требует версии рабочей папки 2".into());
         }
         if self.name.trim().is_empty() {
             return Err("у рабочей папки нет названия".into());
@@ -144,9 +156,25 @@ impl Manifest {
         Ok(manifest)
     }
 
+    /// Версия, которая будет записана: 2 при наличии лабораторных работ,
+    /// иначе 1. Версия 1 с Lab недопустима.
+    pub fn effective_version(&self) -> u32 {
+        if self
+            .documents
+            .iter()
+            .any(|entry| entry.kind == DocumentKind::Lab)
+        {
+            2
+        } else {
+            1
+        }
+    }
+
     pub fn write(&self, path: &Path) -> Result<(), String> {
-        self.validate()?;
-        let data = serde_json::to_vec_pretty(self)
+        let mut manifest = self.clone();
+        manifest.version = manifest.effective_version();
+        manifest.validate()?;
+        let data = serde_json::to_vec_pretty(&manifest)
             .map_err(|e| format!("не удалось подготовить манифест: {e}"))?;
         write_atomic(path, &data)
     }
@@ -184,7 +212,7 @@ impl Workspace {
         } else {
             name.trim().to_string()
         };
-        let workspace = Self {
+        let mut workspace = Self {
             root: root.to_path_buf(),
             manifest: Manifest::new(name),
         };
@@ -243,7 +271,8 @@ impl Workspace {
         self.save_manifest()
     }
 
-    pub fn save_manifest(&self) -> Result<(), String> {
+    pub fn save_manifest(&mut self) -> Result<(), String> {
+        self.manifest.version = self.manifest.effective_version();
         self.manifest.write(&self.manifest_path())
     }
 
@@ -320,10 +349,8 @@ mod tests {
     use amino_core::Input;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "cibaria-workspace-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("cibaria-workspace-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
     }
@@ -401,6 +428,121 @@ mod tests {
         let path = dir.join("big.json");
         fs::write(&path, vec![b' '; (MAX_DOCUMENT_SIZE + 1) as usize]).unwrap();
         assert!(AminoDocument::read(&path).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod lab_manifest_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "cibaria-workspace-lab-manifest-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn document_kind_lab_serde_and_prefix() {
+        assert_eq!(
+            serde_json::to_string(&DocumentKind::Lab).unwrap(),
+            "\"lab\""
+        );
+        assert_eq!(DocumentKind::Lab.as_str(), "lab");
+        assert_eq!(DocumentKind::Lab.label(), "Анализ сырья");
+        let entry = DocumentEntry::new(DocumentKind::Lab, "Образец 1");
+        assert!(entry.file.starts_with("calculations/lab-"));
+    }
+
+    #[test]
+    fn new_manifest_is_version_one() {
+        let manifest = Manifest::new("Папка");
+        assert_eq!(manifest.version, MIN_MANIFEST_VERSION);
+        assert_eq!(manifest.effective_version(), 1);
+        assert!(manifest.validate().is_ok());
+    }
+
+    #[test]
+    fn version_one_with_lab_is_rejected() {
+        let mut manifest = Manifest::new("Папка");
+        manifest.version = 1;
+        manifest
+            .documents
+            .push(DocumentEntry::new(DocumentKind::Lab, "Образец"));
+        assert!(manifest.validate().is_err());
+    }
+
+    #[test]
+    fn version_two_with_lab_roundtrips() {
+        let dir = temp_dir("v2");
+        let path = dir.join(MANIFEST_FILE);
+        let mut manifest = Manifest::new("Папка");
+        manifest.version = 2;
+        manifest
+            .documents
+            .push(DocumentEntry::new(DocumentKind::Lab, "Образец"));
+        manifest.write(&path).unwrap();
+
+        let back = Manifest::read(&path).unwrap();
+        assert_eq!(back.version, 2);
+        assert_eq!(back.documents[0].kind, DocumentKind::Lab);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn version_two_without_lab_writes_as_version_one() {
+        let dir = temp_dir("downgrade");
+        let path = dir.join(MANIFEST_FILE);
+        let mut manifest = Manifest::new("Папка");
+        manifest.version = 2;
+        manifest
+            .documents
+            .push(DocumentEntry::new(DocumentKind::Amino, "Сырьё"));
+        manifest.write(&path).unwrap();
+
+        let back = Manifest::read(&path).unwrap();
+        assert_eq!(back.version, 1);
+        assert_eq!(back.effective_version(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn saved_manifest_upgrades_and_downgrades_by_lab_presence() {
+        let dir = temp_dir("save");
+        let mut workspace = Workspace::init(&dir, "Папка", true).unwrap();
+        assert_eq!(workspace.manifest.version, 1);
+
+        let lab = DocumentEntry::new(DocumentKind::Lab, "Образец");
+        workspace.add_document(lab.clone()).unwrap();
+        let reopened = Manifest::read(&workspace.manifest_path()).unwrap();
+        assert_eq!(reopened.version, 2);
+
+        workspace
+            .manifest
+            .documents
+            .retain(|entry| entry.id != lab.id);
+        workspace.save_manifest().unwrap();
+        let reopened = Manifest::read(&workspace.manifest_path()).unwrap();
+        assert_eq!(reopened.version, 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn version_one_with_lab_cannot_be_read() {
+        let dir = temp_dir("read-v1-lab");
+        let path = dir.join(MANIFEST_FILE);
+        let mut manifest = Manifest::new("Папка");
+        manifest.version = 1;
+        manifest
+            .documents
+            .push(DocumentEntry::new(DocumentKind::Lab, "Образец"));
+        let data = serde_json::to_vec_pretty(&manifest).unwrap();
+        fs::write(&path, data).unwrap();
+        assert!(Manifest::read(&path).is_err());
         let _ = fs::remove_dir_all(dir);
     }
 }

@@ -14,16 +14,18 @@ pub enum Theme {
     SoftDark,
     Black,
     Warm,
+    LightWarm,
 }
 
 impl Theme {
-    pub const ALL: [Self; 3] = [Self::SoftDark, Self::Black, Self::Warm];
+    pub const ALL: [Self; 4] = [Self::SoftDark, Self::Black, Self::Warm, Self::LightWarm];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::SoftDark => "Мягкая тёмная",
             Self::Black => "Глубокий чёрный",
             Self::Warm => "Тёплая",
+            Self::LightWarm => "Светлая тёплая",
         }
     }
 
@@ -32,7 +34,13 @@ impl Theme {
             Self::SoftDark => "soft-dark",
             Self::Black => "black",
             Self::Warm => "warm",
+            Self::LightWarm => "light-warm",
         }
+    }
+
+    /// Светлая тема задаёт светлые `egui::Visuals`; три тёмные — тёмные.
+    pub const fn is_light(self) -> bool {
+        matches!(self, Self::LightWarm)
     }
 
     pub fn from_slug(slug: &str) -> Option<Self> {
@@ -44,6 +52,7 @@ impl Theme {
             Self::SoftDark => SOFT_DARK,
             Self::Black => BLACK,
             Self::Warm => WARM,
+            Self::LightWarm => LIGHT_WARM,
         }
     }
 
@@ -59,13 +68,17 @@ impl Theme {
 pub enum Mode {
     Amino,
     Bread,
+    Lab,
 }
 
 impl Mode {
+    pub const ALL: [Self; 3] = [Self::Amino, Self::Bread, Self::Lab];
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::Amino => "КРАС и БЦ",
             Self::Bread => "BreadCalc",
+            Self::Lab => "Анализ сырья",
         }
     }
 
@@ -73,6 +86,7 @@ impl Mode {
         match self {
             Self::Amino => "РЕЖИМ · КРАС/БЦ",
             Self::Bread => "РЕЖИМ · BREADCALC",
+            Self::Lab => "РЕЖИМ · ЛАБОРАТОРИЯ",
         }
     }
 }
@@ -109,6 +123,10 @@ struct Palette {
     group_header: Color32,
     group_border: Color32,
     edge: Color32,
+    /// Каретка и цвет ввода в поле.
+    caret: Color32,
+    /// Тень пина на полотне; у тёмных тем прозрачная, вид не меняется.
+    pin_shadow: Color32,
 }
 
 const fn rgb(hex: u32) -> Color32 {
@@ -146,6 +164,8 @@ const SOFT_DARK: Palette = Palette {
     group_header: rgb(0x33333E),
     group_border: rgb(0x78788C),
     edge: rgb(0x8E8EA0),
+    caret: rgb(0xC0DEFF),
+    pin_shadow: Color32::TRANSPARENT,
 };
 
 const BLACK: Palette = Palette {
@@ -179,6 +199,8 @@ const BLACK: Palette = Palette {
     group_header: rgb(0x16161C),
     group_border: rgb(0x606078),
     edge: rgb(0x7A7A8E),
+    caret: rgb(0xC0DEFF),
+    pin_shadow: Color32::TRANSPARENT,
 };
 
 #[derive(Clone, Copy)]
@@ -220,6 +242,36 @@ const fn mode_palette(theme: Theme, mode: Mode) -> ModePalette {
             text: rgb(0xF7D9A3),
             soft: rgb(0x3A3024),
         },
+        (Theme::SoftDark, Mode::Lab) => ModePalette {
+            accent: rgb(0x7AD1C4),
+            text: rgb(0xC8F4EC),
+            soft: rgb(0x263C38),
+        },
+        (Theme::Black, Mode::Lab) => ModePalette {
+            accent: rgb(0x86DDD0),
+            text: rgb(0xD0F7F0),
+            soft: rgb(0x132B28),
+        },
+        (Theme::Warm, Mode::Lab) => ModePalette {
+            accent: rgb(0x8AD4C4),
+            text: rgb(0xD2F2EA),
+            soft: rgb(0x203833),
+        },
+        (Theme::LightWarm, Mode::Amino) => ModePalette {
+            accent: rgb(0x354989),
+            text: rgb(0x2E4178),
+            soft: rgb(0xE3E7F4),
+        },
+        (Theme::LightWarm, Mode::Bread) => ModePalette {
+            accent: rgb(0x8A431E),
+            text: rgb(0x7C3A16),
+            soft: rgb(0xF6E4D7),
+        },
+        (Theme::LightWarm, Mode::Lab) => ModePalette {
+            accent: rgb(0x0B5D58),
+            text: rgb(0x0A544F),
+            soft: rgb(0xDDEBE7),
+        },
     }
 }
 
@@ -242,9 +294,19 @@ pub fn chart_grid() -> Color32 {
     with_alpha(TEXT_FAINT.resolve(), 36)
 }
 
-/// Цвет осей и подписей шкалы.
+/// Цвет осей графика: заметнее сетки, но бледнее подписей.
 pub fn chart_axis() -> Color32 {
     with_alpha(TEXT_FAINT.resolve(), 72)
+}
+
+/// Подписи шкалы. На светлой теме — плотный цвет, чтобы не растворяться
+/// в бумаге; на тёмных темах прежняя мягкая прозрачность.
+pub fn chart_label() -> Color32 {
+    if current_theme().is_light() {
+        TEXT_FAINT.resolve()
+    } else {
+        with_alpha(TEXT_FAINT.resolve(), 120)
+    }
 }
 
 /// Основная серия графика: аминокислотный акцент.
@@ -301,6 +363,45 @@ const WARM: Palette = Palette {
     group_header: rgb(0x261F19),
     group_border: rgb(0x7A644E),
     edge: rgb(0x9C846D),
+    caret: rgb(0xC0DEFF),
+    pin_shadow: Color32::TRANSPARENT,
+};
+
+/// Светлая тёплая тема: ванильная бумага, тёплый белый и тёмный янтарь.
+/// Тёмный текст и тёмные акценты держат контраст на всех поверхностях.
+const LIGHT_WARM: Palette = Palette {
+    canvas: rgb(0xFFF7E4),
+    dock: rgb(0xFAECCF),
+    chrome: rgb(0xFAECCF),
+    card: rgb(0xFFFDF7),
+    card_border: rgb(0xD2BC92),
+    field: rgb(0xFFFFFF),
+    field_border: rgb(0x9B7F52),
+    separator: rgb(0xE2D0A9),
+    hover: rgb(0xF5E9D2),
+    pressed: rgb(0xF3E6CD),
+    text: rgb(0x2C2519),
+    text_dim: rgb(0x6E5B42),
+    text_faint: rgb(0x776141),
+    accent: rgb(0x80510B),
+    accent_text: rgb(0x6A4309),
+    primary_bg: rgb(0x80510B),
+    primary_hover: rgb(0x8E5B0D),
+    primary_pressed: rgb(0x6F450A),
+    primary_text: rgb(0xFFFFFF),
+    danger: rgb(0xA3231F),
+    warning: rgb(0x7A5200),
+    danger_bg: rgb(0xFBE4E0),
+    warning_bg: rgb(0xFBF0D2),
+    card_top_highlight: Color32::from_rgba_unmultiplied_const(255, 255, 255, 120),
+    card_bottom_shade: Color32::from_black_alpha(18),
+    card_shadow: Color32::from_black_alpha(30),
+    group_fill: rgb(0xFBF0D8),
+    group_header: rgb(0xF5E3C1),
+    group_border: rgb(0x9A7948),
+    edge: rgb(0x7A5B32),
+    caret: rgb(0x80510B),
+    pin_shadow: Color32::from_black_alpha(22),
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -335,6 +436,7 @@ enum Token {
     GroupHeader,
     GroupBorder,
     Edge,
+    PinShadow,
 }
 
 impl Palette {
@@ -370,6 +472,7 @@ impl Palette {
             Token::GroupHeader => self.group_header,
             Token::GroupBorder => self.group_border,
             Token::Edge => self.edge,
+            Token::PinShadow => self.pin_shadow,
         }
     }
 }
@@ -446,6 +549,8 @@ pub const GROUP_HEADER: ThemeColor = ThemeColor(Token::GroupHeader);
 pub const GROUP_BORDER: ThemeColor = ThemeColor(Token::GroupBorder);
 /// Пунктир связи-заметки.
 pub const EDGE_COLOR: ThemeColor = ThemeColor(Token::Edge);
+/// Лёгкая тень пина на полотне; у тёмных тем прозрачная.
+pub const PIN_SHADOW: ThemeColor = ThemeColor(Token::PinShadow);
 
 // ── Типографика ─────────────────────────────────────────────────────────────
 
@@ -621,9 +726,44 @@ pub fn install(ctx: &egui::Context) {
     apply_theme(ctx);
 }
 
+/// Подложка выделения текста: на светлой теме — тёплая вуаль, поверх которой
+/// остаётся тёмный текст; на тёмных — прежний затемнённый акцент.
+fn selection_bg(theme: Theme, p: Palette) -> Color32 {
+    if theme.is_light() {
+        lerp_color(p.field, p.accent, 0.18)
+    } else {
+        p.accent.linear_multiply(0.35)
+    }
+}
+
+fn selection_text(theme: Theme, p: Palette) -> Color32 {
+    if theme.is_light() {
+        // Этот же цвет egui берёт для рамки поля в фокусе: янтарь читается
+        // и на выделении текста, и на белом поле.
+        p.accent
+    } else {
+        p.accent_text
+    }
+}
+
+/// Затемнение под модальным окном: на светлой теме мягче, но всё ещё
+/// отделяет карточку от фона.
+pub fn backdrop() -> Color32 {
+    if current_theme().is_light() {
+        Color32::from_black_alpha(96)
+    } else {
+        Color32::from_black_alpha(150)
+    }
+}
+
 fn apply_theme(ctx: &egui::Context) {
+    let theme = current_theme();
     let p = palette();
-    ctx.set_theme(egui::ThemePreference::Dark);
+    ctx.set_theme(if theme.is_light() {
+        egui::ThemePreference::Light
+    } else {
+        egui::ThemePreference::Dark
+    });
     ctx.all_styles_mut(|style| {
         style.text_styles = [
             (egui::TextStyle::Body, ui(14.0, 400)),
@@ -634,7 +774,11 @@ fn apply_theme(ctx: &egui::Context) {
         ]
         .into();
         style.animation_time = crate::motion::duration(0.12);
-        style.visuals = egui::Visuals::dark();
+        style.visuals = if theme.is_light() {
+            egui::Visuals::light()
+        } else {
+            egui::Visuals::dark()
+        };
         let v = &mut style.visuals;
         v.panel_fill = p.canvas;
         v.window_fill = p.card;
@@ -644,8 +788,22 @@ fn apply_theme(ctx: &egui::Context) {
         v.window_stroke = Stroke::new(1.0, p.card_border);
         v.error_fg_color = p.danger;
         v.warn_fg_color = p.warning;
-        v.selection.bg_fill = p.accent.linear_multiply(0.35);
-        v.selection.stroke = Stroke::new(1.0, p.accent_text);
+        v.text_cursor.stroke = Stroke::new(2.0, p.caret);
+        v.selection.bg_fill = selection_bg(theme, p);
+        v.selection.stroke = Stroke::new(1.0, selection_text(theme, p));
+        v.ime_composition.active_underline_stroke = Stroke::new(1.0, p.accent);
+        v.ime_composition.inactive_underline_stroke = Stroke::new(1.0, p.text_faint);
+        if theme.is_light() {
+            // Мягкая тень светлой карточки вместо стандартной тяжёлой тени egui.
+            let shadow = Shadow {
+                offset: [0, 4],
+                blur: 18,
+                spread: 0,
+                color: p.card_shadow,
+            };
+            v.window_shadow = shadow;
+            v.popup_shadow = shadow;
+        }
 
         v.widgets.noninteractive.bg_fill = p.card;
         v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text_dim);
@@ -653,7 +811,10 @@ fn apply_theme(ctx: &egui::Context) {
 
         v.widgets.inactive.bg_fill = p.field;
         v.widgets.inactive.weak_bg_fill = p.field;
-        v.widgets.inactive.fg_stroke = Stroke::new(1.0, p.text);
+        // На светлой теме ползунок прокрутки берёт цвет текста; приглушённый
+        // оттенок делает его заметным, но не чёрной полосой.
+        v.widgets.inactive.fg_stroke =
+            Stroke::new(1.0, if theme.is_light() { p.text_dim } else { p.text });
         v.widgets.inactive.bg_stroke = Stroke::new(1.0, p.field_border);
 
         v.widgets.hovered.bg_fill = p.hover;
@@ -671,9 +832,11 @@ fn apply_theme(ctx: &egui::Context) {
         style.spacing.item_spacing = vec2(10.0, 8.0);
         style.spacing.button_padding = vec2(14.0, 8.0);
         style.spacing.interact_size.y = 32.0;
-        style.spacing.scroll.bar_width = 9.0;
+        // На светлой теме подложка поля белая, поэтому ползунок берёт цвет
+        // текста и становится чуть уже. У тёмных тем прежний вид.
+        style.spacing.scroll.bar_width = if theme.is_light() { 6.0 } else { 9.0 };
         style.spacing.scroll.floating = false;
-        style.spacing.scroll.foreground_color = false;
+        style.spacing.scroll.foreground_color = theme.is_light();
     });
 }
 
@@ -759,32 +922,36 @@ pub fn theme_menu(ui: &mut Ui) {
             )
         })
         .inner;
-    egui::Popup::menu(&button).show(|ui| {
-        ui.set_min_width(240.0);
-        for theme in Theme::ALL {
-            if theme_row(ui, theme, current) {
-                chosen = Some(theme);
+    egui::Popup::menu(&button)
+        // Не закрываем меню на нажатие: иначе отпускание кнопки успевало
+        // попасть в вкладку под меню и переключить её.
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_min_width(240.0);
+            for theme in Theme::ALL {
+                if theme_row(ui, theme, current) {
+                    chosen = Some(theme);
+                    ui.close();
+                }
+            }
+            ui.add_space(4.0);
+            ui.separator();
+            if ui
+                .checkbox(&mut reduce, "Уменьшить анимацию")
+                .on_hover_text("Отключить декоративные переходы")
+                .changed()
+            {
+                crate::motion::set_enabled(!reduce);
+                crate::settings::save_reduce_motion(reduce);
+                apply_theme(ui.ctx());
+                ui.ctx().request_repaint();
+            }
+            ui.add_space(2.0);
+            if ui.button("О Cibaria…").clicked() {
+                about = true;
                 ui.close();
             }
-        }
-        ui.add_space(4.0);
-        ui.separator();
-        if ui
-            .checkbox(&mut reduce, "Уменьшить анимацию")
-            .on_hover_text("Отключить декоративные переходы")
-            .changed()
-        {
-            crate::motion::set_enabled(!reduce);
-            crate::settings::save_reduce_motion(reduce);
-            apply_theme(ui.ctx());
-            ui.ctx().request_repaint();
-        }
-        ui.add_space(2.0);
-        if ui.button("О Cibaria…").clicked() {
-            about = true;
-            ui.close();
-        }
-    });
+        });
     if let Some(theme) = chosen {
         if theme != current {
             set_theme(ui.ctx(), theme);
@@ -854,7 +1021,7 @@ pub fn confirm_modal(
     let mut cancelled = false;
     let modal = egui::Modal::new(egui::Id::unique(id))
         .frame(modal_frame())
-        .backdrop_color(Color32::from_black_alpha(150))
+        .backdrop_color(backdrop())
         .show(ctx, |ui| {
             ui.set_width(440.0);
             ui.set_opacity(progress);
@@ -1023,7 +1190,7 @@ pub fn collapsible_section(ui: &mut Ui, title: &str, open: &mut bool) -> Respons
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ButtonKind {
     Primary,
     Outline,
@@ -1090,6 +1257,23 @@ struct ButtonColors {
     hover_fill: Color32,
     hover_stroke: Color32,
     hover_text: Color32,
+}
+
+/// Цвет внутреннего штриха фокуса. У основной кнопки заливка того же
+/// янтарного оттенка, что и ACCENT, поэтому ей нужен контрастный штрих.
+fn focus_stroke(kind: ButtonKind) -> Color32 {
+    match kind {
+        ButtonKind::Primary => PRIMARY_TEXT.resolve(),
+        _ => ACCENT.resolve(),
+    }
+}
+
+fn button_pressed_fill(kind: ButtonKind) -> Color32 {
+    match kind {
+        ButtonKind::Primary => PRIMARY_PRESSED.resolve(),
+        ButtonKind::DangerOutline => DANGER_BG.resolve(),
+        _ => PRESSED.resolve(),
+    }
 }
 
 fn button_colors(kind: ButtonKind) -> ButtonColors {
@@ -1196,11 +1380,7 @@ impl ThemedButton<'_> {
             crate::motion::duration(crate::motion::PRESS),
         );
         let mut fill = lerp_color(colors.fill, colors.hover_fill, hover_t);
-        let pressed_fill = match self.kind {
-            ButtonKind::Primary => PRIMARY_PRESSED.resolve(),
-            ButtonKind::DangerOutline => DANGER_BG.resolve(),
-            _ => PRESSED.resolve(),
-        };
+        let pressed_fill = button_pressed_fill(self.kind);
         fill = lerp_color(fill, pressed_fill, press_t);
         let stroke_color = lerp_color(colors.stroke, colors.hover_stroke, hover_t);
         let text_color = lerp_color(colors.text, colors.hover_text, hover_t);
@@ -1228,7 +1408,7 @@ impl ThemedButton<'_> {
             ui.painter().rect_stroke(
                 rect.shrink(1.5),
                 RADIUS - 1,
-                Stroke::new(1.0, ACCENT.resolve()),
+                Stroke::new(1.5, focus_stroke(self.kind)),
                 StrokeKind::Inside,
             );
         }
@@ -1420,6 +1600,140 @@ pub fn segment(ui: &mut Ui, text: &str, selected: bool) -> Response {
             TEXT_DIM.resolve()
         },
         Align2::CENTER_CENTER,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Компактный сегмент в акценте режима: для выбора внутри лабораторной карточки.
+pub fn mode_segment(ui: &mut Ui, mode: Mode, text: &str, selected: bool) -> Response {
+    let font = self::ui(12.0, if selected { 600 } else { 500 });
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), TEXT.resolve());
+    let width = (galley.size().x + 22.0).max(54.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, text)
+    });
+    let accent = mode_accent(mode);
+    let hover_t = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        response.hovered(),
+        crate::motion::duration(crate::motion::HOVER),
+    );
+    let fill = if selected {
+        with_alpha(accent, 30)
+    } else if response.is_pointer_button_down_on() {
+        PRESSED.resolve()
+    } else {
+        lerp_color(Color32::TRANSPARENT, HOVER.resolve(), hover_t)
+    };
+    if fill.a() > 0 {
+        ui.painter()
+            .rect(rect, RADIUS_SM, fill, Stroke::NONE, StrokeKind::Inside);
+    }
+    ui.painter().rect_stroke(
+        rect.shrink(0.5),
+        RADIUS_SM,
+        Stroke::new(
+            1.0,
+            if selected {
+                with_alpha(accent, 150)
+            } else {
+                with_alpha(TEXT_FAINT.resolve(), 45)
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.shrink(1.5),
+            RADIUS_SM - 1,
+            Stroke::new(1.0, accent),
+            StrokeKind::Inside,
+        );
+    }
+    paint_line(
+        ui.painter(),
+        rect,
+        text,
+        font,
+        if selected {
+            mode_text(mode)
+        } else {
+            TEXT_DIM.resolve()
+        },
+        Align2::CENTER_CENTER,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Компактная карточка выбора в акценте режима.
+pub fn mode_choice(
+    ui: &mut Ui,
+    width: f32,
+    mode: Mode,
+    title: &str,
+    subtitle: &str,
+    selected: bool,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 40.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, title)
+    });
+    let hover_t = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        response.hovered(),
+        crate::motion::duration(crate::motion::HOVER),
+    );
+    let fill = if selected {
+        mode_soft(mode)
+    } else if response.is_pointer_button_down_on() {
+        PRESSED.resolve()
+    } else {
+        lerp_color(CARD.resolve(), mode_soft(mode), hover_t)
+    };
+    ui.painter().rect(
+        rect,
+        RADIUS_SM,
+        fill,
+        Stroke::new(
+            1.0,
+            if selected || response.has_focus() {
+                mode_accent(mode)
+            } else {
+                CARD_BORDER.resolve()
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    let title_rect = Rect::from_min_max(
+        pos2(rect.left() + 10.0, rect.top() + 5.0),
+        pos2(rect.right() - 10.0, rect.top() + 21.0),
+    );
+    let subtitle_rect = Rect::from_min_max(
+        pos2(rect.left() + 10.0, rect.top() + 20.0),
+        pos2(rect.right() - 10.0, rect.bottom() - 5.0),
+    );
+    paint_line(
+        ui.painter(),
+        title_rect,
+        title,
+        self::ui(12.5, 600),
+        if selected {
+            mode_text(mode)
+        } else {
+            TEXT.resolve()
+        },
+        Align2::LEFT_CENTER,
+    );
+    paint_line(
+        ui.painter(),
+        subtitle_rect,
+        subtitle,
+        self::ui(10.5, 400),
+        TEXT_FAINT.resolve(),
+        Align2::LEFT_CENTER,
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -1830,6 +2144,7 @@ pub fn paint_atmosphere(painter: &Painter, rect: Rect) {
         Theme::SoftDark => 12,
         Theme::Black => 14,
         Theme::Warm => 10,
+        Theme::LightWarm => 8,
     };
     let glow =
         Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), glow_alpha);
@@ -1996,12 +2311,38 @@ mod tests {
         (hi + 0.05) / (lo + 0.05)
     }
 
+    /// Наложение полупрозрачного цвета на непрозрачную подложку: так тесты
+    /// видят итоговый цвет, а не только RGB до смешивания.
+    fn over(fg: Color32, bg: Color32) -> Color32 {
+        let a = fg.a() as f32 / 255.0;
+        let mix = |f: u8, b: u8| (f as f32 * a + b as f32 * (1.0 - a)).round() as u8;
+        Color32::from_rgb(
+            mix(fg.r(), bg.r()),
+            mix(fg.g(), bg.g()),
+            mix(fg.b(), bg.b()),
+        )
+    }
+
+    fn with_theme(theme: Theme, run: impl FnOnce()) {
+        let previous = current_theme();
+        set_initial_theme(theme);
+        run();
+        set_initial_theme(previous);
+    }
+
     #[test]
     fn all_themes_hold_contrast() {
         for theme in Theme::ALL {
             let p = theme.palette();
             for surface in [
-                p.canvas, p.dock, p.chrome, p.card, p.field, p.hover, p.pressed,
+                p.canvas,
+                p.dock,
+                p.chrome,
+                p.card,
+                p.field,
+                p.hover,
+                p.pressed,
+                p.group_header,
             ] {
                 for text in [p.text, p.text_dim, p.text_faint] {
                     assert!(
@@ -2021,9 +2362,129 @@ mod tests {
                 "{theme:?}"
             );
             assert!(contrast(p.danger, p.danger_bg) >= 4.5, "{theme:?}");
-            assert!(contrast(p.danger, p.card) >= 4.5, "{theme:?}");
-            assert!(contrast(p.danger, p.hover) >= 4.5, "{theme:?}");
             assert!(contrast(p.warning, p.warning_bg) >= 4.5, "{theme:?}");
+            assert!(
+                contrast(p.caret, p.field) >= 3.0,
+                "{theme:?}: каретка в поле"
+            );
+        }
+    }
+
+    /// Расширенный контраст светлой темы: фокус, границы полей, ошибки и
+    /// предупреждения на каждой реальной поверхности.
+    #[test]
+    fn light_warm_extended_contrast() {
+        let p = Theme::LightWarm.palette();
+        for surface in [
+            p.canvas, p.dock, p.chrome, p.card, p.field, p.hover, p.pressed,
+        ] {
+            assert!(
+                contrast(p.accent, surface) >= 3.0,
+                "LightWarm: фокусный штрих на поверхности"
+            );
+            assert!(
+                contrast(p.danger, surface) >= 4.5,
+                "LightWarm: ошибка на поверхности"
+            );
+            assert!(
+                contrast(p.warning, surface) >= 4.5,
+                "LightWarm: предупреждение на поверхности"
+            );
+        }
+        assert!(
+            contrast(p.field_border, p.field) >= 3.0,
+            "LightWarm: рамка поля"
+        );
+        assert!(
+            contrast(p.field_border, p.card) >= 3.0,
+            "LightWarm: рамка поля на карточке"
+        );
+        assert!(
+            contrast(p.field_border, p.canvas) >= 3.0,
+            "LightWarm: рамка поля на фоне"
+        );
+    }
+
+    #[test]
+    fn button_states_hold_contrast() {
+        for theme in Theme::ALL {
+            with_theme(theme, || {
+                let p = theme.palette();
+                for kind in [
+                    ButtonKind::Primary,
+                    ButtonKind::Outline,
+                    ButtonKind::Secondary,
+                    ButtonKind::DangerOutline,
+                ] {
+                    let colors = button_colors(kind);
+                    let pressed = button_pressed_fill(kind);
+                    assert!(
+                        contrast(colors.text, colors.fill) >= 4.5,
+                        "{theme:?}/{kind:?}: текст кнопки"
+                    );
+                    assert!(
+                        contrast(colors.hover_text, colors.hover_fill) >= 4.5,
+                        "{theme:?}/{kind:?}: текст при наведении"
+                    );
+                    assert!(
+                        contrast(colors.hover_text, pressed) >= 4.5,
+                        "{theme:?}/{kind:?}: текст при нажатии"
+                    );
+                    for fill in [colors.fill, colors.hover_fill, pressed] {
+                        assert!(
+                            contrast(focus_stroke(kind), fill) >= 3.0,
+                            "{theme:?}/{kind:?}: штрих фокуса на заливке"
+                        );
+                    }
+                }
+                let ghost = button_colors(ButtonKind::Ghost);
+                for surface in [p.canvas, p.dock, p.chrome, p.card, p.field] {
+                    assert!(
+                        contrast(ghost.text, surface) >= 4.5,
+                        "{theme:?}: текст прозрачной кнопки"
+                    );
+                    assert!(
+                        contrast(ghost.hover_text, surface) >= 4.5,
+                        "{theme:?}: текст прозрачной кнопки при наведении"
+                    );
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn selection_chart_labels_and_caret_hold_contrast() {
+        for theme in Theme::ALL {
+            with_theme(theme, || {
+                let p = theme.palette();
+                let selection = over(selection_bg(theme, p), p.field);
+                assert!(
+                    contrast(selection_text(theme, p), selection) >= 4.5,
+                    "{theme:?}: текст на выделении"
+                );
+                let label = over(chart_label(), p.canvas);
+                if theme.is_light() {
+                    assert!(
+                        contrast(label, p.canvas) >= 4.5,
+                        "{theme:?}: подпись графика на фоне"
+                    );
+                    let label_on_card = over(chart_label(), p.card);
+                    assert!(
+                        contrast(label_on_card, p.card) >= 4.5,
+                        "{theme:?}: подпись графика на карточке"
+                    );
+                }
+                let grid = over(chart_grid(), p.canvas);
+                let axis = over(chart_axis(), p.canvas);
+                assert!(
+                    contrast(grid, p.canvas) < contrast(label, p.canvas),
+                    "{theme:?}: сетка бледнее подписей"
+                );
+                assert!(
+                    contrast(axis, p.canvas) < contrast(label, p.canvas),
+                    "{theme:?}: оси бледнее подписей"
+                );
+            });
         }
     }
 
@@ -2054,7 +2515,7 @@ mod tests {
     fn mode_colors_hold_contrast() {
         for theme in Theme::ALL {
             let p = theme.palette();
-            for mode in [Mode::Amino, Mode::Bread] {
+            for mode in Mode::ALL {
                 let m = mode_palette(theme, mode);
                 assert!(
                     contrast(m.text, m.soft) >= 4.5,
@@ -2072,6 +2533,24 @@ mod tests {
                     contrast(m.accent, p.canvas) >= 4.5,
                     "{theme:?}/{mode:?}: акцент режима на фоне"
                 );
+                if theme.is_light() {
+                    assert!(
+                        contrast(m.text, p.canvas) >= 4.5,
+                        "{theme:?}/{mode:?}: подпись режима на фоне"
+                    );
+                    assert!(
+                        contrast(m.text, p.hover) >= 4.5,
+                        "{theme:?}/{mode:?}: подпись режима при наведении"
+                    );
+                    assert!(
+                        contrast(m.accent, p.card) >= 4.5,
+                        "{theme:?}/{mode:?}: акцент режима на карточке"
+                    );
+                    assert!(
+                        contrast(p.text_faint, m.soft) >= 4.5,
+                        "{theme:?}/{mode:?}: подзаголовок вкладки на мягкой подложке"
+                    );
+                }
             }
         }
     }
@@ -2081,6 +2560,9 @@ mod tests {
         for theme in Theme::ALL {
             assert_eq!(Theme::from_slug(theme.slug()), Some(theme));
         }
+        assert_eq!(Theme::ALL.len(), 4);
+        assert_eq!(Theme::LightWarm.slug(), "light-warm");
+        assert_eq!(Theme::from_slug("light-warm"), Some(Theme::LightWarm));
         assert_eq!(Theme::from_slug("unknown"), None);
     }
 

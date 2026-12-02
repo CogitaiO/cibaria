@@ -11,6 +11,7 @@ use bread_core::Document as BreadDocument;
 use serde::{Deserialize, Serialize};
 
 use crate::fsutil::{read_limited, write_atomic};
+use crate::lab::LabDocument;
 use crate::manifest::DocumentKind;
 
 pub const DOCUMENT_VERSION: u32 = 1;
@@ -46,10 +47,7 @@ impl AminoDocument {
 
     pub fn validate(&self) -> Result<(), String> {
         if self.version != DOCUMENT_VERSION {
-            return Err(format!(
-                "неподдерживаемая версия расчёта: {}",
-                self.version
-            ));
+            return Err(format!("неподдерживаемая версия расчёта: {}", self.version));
         }
         if self.name.trim().is_empty() {
             return Err("в расчёте отсутствует название сырья".into());
@@ -88,6 +86,7 @@ impl AminoDocument {
 pub enum Calculation {
     Amino(AminoDocument),
     Bread(BreadDocument),
+    Lab(LabDocument),
 }
 
 impl Calculation {
@@ -101,6 +100,7 @@ impl Calculation {
                 let document = BreadDocument::read(file)?;
                 Ok(Self::Bread(document))
             }
+            DocumentKind::Lab => Ok(Self::Lab(LabDocument::read(path)?)),
         }
     }
 
@@ -113,6 +113,7 @@ impl Calculation {
                 document.write(&mut data)?;
                 write_atomic(path, &data)
             }
+            Self::Lab(document) => document.write(path),
         }
     }
 
@@ -120,6 +121,7 @@ impl Calculation {
         match self {
             Self::Amino(document) => &document.name,
             Self::Bread(document) => &document.name,
+            Self::Lab(document) => &document.name,
         }
     }
 }

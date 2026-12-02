@@ -12,6 +12,7 @@ mod canvas;
 mod files;
 mod hub;
 mod icons;
+mod lab;
 mod math;
 mod motion;
 mod recent;

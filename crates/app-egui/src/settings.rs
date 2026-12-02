@@ -168,6 +168,27 @@ mod tests {
     }
 
     #[test]
+    fn light_warm_theme_survives_write_and_read() {
+        let path = temp_path("light-warm");
+        let mut settings = Settings::default();
+        settings.theme = Theme::LightWarm.slug().to_string();
+        write_to(&path, &settings).unwrap();
+        let restored = read_from(&path).unwrap();
+        assert_eq!(restored.theme(), Theme::LightWarm);
+        assert_eq!(restored.version, VERSION, "версия настроек не меняется");
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn unknown_theme_keeps_soft_dark_default() {
+        let path = temp_path("unknown-theme");
+        fs::write(&path, r#"{"version":1,"theme":"sepia"}"#).unwrap();
+        let restored = read_from(&path).unwrap();
+        assert_eq!(restored.theme(), Theme::SoftDark);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn collapsed_examples_survive_write_and_read() {
         let path = temp_path("examples");
         let mut settings = Settings::default();
