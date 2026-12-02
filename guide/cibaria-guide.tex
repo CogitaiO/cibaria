@@ -1,0 +1,849 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---------------------------------------------------------------------------
+% Cibaria: руководство пользователя.
+% Собирается XeLaTeX. Стиль — светлая тёплая тема приложения.
+% ---------------------------------------------------------------------------
+
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setdefaultlanguage{russian}
+\setotherlanguage{english}
+
+% Шрифты: DejaVu Sans для текста, Literata и IBM Plex Mono — из assets.
+\setmainfont{DejaVu Sans}
+\setsansfont{DejaVu Sans}
+\newfontfamily\displayfont{Literata-Variable.ttf}[
+  Path=../assets/fonts/,
+  AutoFakeBold=1.4
+]
+\setmonofont{IBMPlexMono-Regular.ttf}[
+  Path=../assets/fonts/,
+  BoldFont=IBMPlexMono-Medium.ttf
+]
+
+\usepackage[table]{xcolor}
+\definecolor{CANVAS}{HTML}{FFF7E4}
+\definecolor{DOCK}{HTML}{FAECCF}
+\definecolor{CARD}{HTML}{FFFDF7}
+\definecolor{CARD_BORDER}{HTML}{D2BC92}
+\definecolor{SEPARATOR}{HTML}{E2D0A9}
+\definecolor{TEXT}{HTML}{2C2519}
+\definecolor{DIM}{HTML}{6E5B42}
+\definecolor{FAINT}{HTML}{776141}
+\definecolor{ACCENT}{HTML}{80510B}
+\definecolor{ACCENT_TEXT}{HTML}{6A4309}
+\definecolor{DANGER}{HTML}{A3231F}
+\definecolor{DANGER_BG}{HTML}{FBE4E0}
+\definecolor{WARNING}{HTML}{7A5200}
+\definecolor{GROUP}{HTML}{FBF0D8}
+
+\usepackage{geometry}
+\geometry{
+  top=22mm,
+  bottom=24mm,
+  left=22mm,
+  right=22mm,
+  headheight=21pt,
+  headsep=7mm,
+  footskip=12mm
+}
+
+\usepackage{graphicx}
+\graphicspath{{img/}}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\renewcommand{\tabularxcolumn}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{tocloft}
+\usepackage{fancyhdr}
+\usepackage[most]{tcolorbox}
+\usepackage{fancyvrb}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{needspace}
+\usepackage{pagecolor}
+\usepackage[hidelinks]{hyperref}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=ACCENT,
+  urlcolor=ACCENT_TEXT,
+  citecolor=ACCENT,
+  pdftitle={Cibaria — руководство пользователя},
+  pdfauthor={Cibaria},
+  pdfsubject={Рабочая папка, КРАС/БЦ, BreadCalc, лабораторный анализ, полотно},
+  pdfkeywords={Cibaria, КРАС, БЦ, BreadCalc, лабораторный анализ, солод},
+  bookmarksnumbered=true
+}
+
+% --- базовые настройки текста -------------------------------------------------
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\setlength{\emergencystretch}{2.5em}
+\raggedbottom
+\renewcommand{\arraystretch}{1.22}
+
+% --- заголовки ----------------------------------------------------------------
+\titleformat{\section}[hang]
+  {\displayfont\fontsize{20}{24}\selectfont\color{TEXT}}
+  {\color{ACCENT}\thesection.}{0.55em}{}
+  [\vspace{2.5pt}{\color{SEPARATOR}\titlerule[0.8pt]}]
+\titleformat{\subsection}[hang]
+  {\displayfont\fontsize{13}{16}\selectfont\color{ACCENT_TEXT}}
+  {\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}[hang]
+  {\displayfont\fontsize{11.5}{14}\selectfont\color{TEXT}}
+  {}{0pt}{}
+\titlespacing*{\section}{0pt}{9mm}{4mm}
+\titlespacing*{\subsection}{0pt}{5.5mm}{2mm}
+\titlespacing*{\subsubsection}{0pt}{4mm}{1.5mm}
+
+% --- колонтитулы --------------------------------------------------------------
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\fontsize{8}{10}\selectfont\color{DIM}Cibaria · руководство пользователя}
+\fancyfoot[C]{\fontsize{9}{11}\selectfont\color{ACCENT}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{%
+  \hbox to\headwidth{\color{SEPARATOR}\leaders\hrule height \headrulewidth\hfill}}
+\renewcommand{\sectionmark}[1]{\markboth{#1}{#1}}
+\renewcommand{\subsectionmark}[1]{}
+\fancypagestyle{plain}{%
+  \fancyhf{}%
+  \fancyfoot[C]{\fontsize{9}{11}\selectfont\color{ACCENT}\thepage}%
+  \renewcommand{\headrulewidth}{0pt}}
+
+% --- подписи ------------------------------------------------------------------
+\DeclareCaptionFont{accent}{\color{ACCENT}}
+\captionsetup{
+  font=small,
+  labelfont={accent,bf},
+  labelsep=period,
+  justification=centering,
+  skip=3mm
+}
+\captionsetup[subfigure]{
+  font=small,
+  labelfont={accent,bf},
+  labelsep=period
+}
+\renewcommand{\figurename}{Рис.}
+
+% --- содержание ---------------------------------------------------------------
+\renewcommand{\contentsname}{Содержание}
+\renewcommand{\cfttoctitlefont}{\displayfont\Large\color{TEXT}}
+\renewcommand{\cftaftertoctitle}{\vspace{2mm}{\color{SEPARATOR}\hrule height 0.6pt}\vspace{3mm}}
+\renewcommand{\cftsecfont}{\displayfont\color{TEXT}}
+\renewcommand{\cftsecpagefont}{\color{DIM}}
+\renewcommand{\cftsecaftersnum}{.}
+\setlength{\cftsecnumwidth}{2.2em}
+\setlength{\cftsubsecnumwidth}{3.2em}
+\renewcommand{\cftsubsecaftersnum}{.}
+
+% --- врезки -------------------------------------------------------------------
+\newtcolorbox{tipbox}[1][Совет]{
+  enhanced,
+  breakable,
+  colback=CARD,
+  colframe=ACCENT,
+  boxrule=0pt,
+  leftrule=2.2pt,
+  arc=1mm,
+  outer arc=1mm,
+  left=4mm,
+  right=4mm,
+  top=2.5mm,
+  bottom=2.5mm,
+  colbacktitle=CARD,
+  coltitle=ACCENT,
+  fonttitle=\displayfont\bfseries,
+  title={#1},
+  toptitle=1mm,
+  bottomtitle=1mm,
+  titlerule=0pt
+}
+\newtcolorbox{importantbox}[1][Важно]{
+  enhanced,
+  breakable,
+  colback=CARD,
+  colframe=DANGER,
+  boxrule=0pt,
+  leftrule=2.2pt,
+  arc=1mm,
+  outer arc=1mm,
+  left=4mm,
+  right=4mm,
+  top=2.5mm,
+  bottom=2.5mm,
+  colbacktitle=CARD,
+  coltitle=DANGER,
+  fonttitle=\displayfont\bfseries,
+  title={#1},
+  toptitle=1mm,
+  bottomtitle=1mm,
+  titlerule=0pt
+}
+
+% --- код и формулы ------------------------------------------------------------
+\DefineVerbatimEnvironment{shell}{Verbatim}{
+  fontsize=\small,
+  frame=leftline,
+  framerule=1.6pt,
+  rulecolor=\color{SEPARATOR},
+  xleftmargin=3mm,
+  framesep=2mm,
+  formatcom=\color{ACCENT_TEXT}
+}
+\newcommand{\code}[1]{\texttt{\color{ACCENT_TEXT}#1}}
+\newcommand{\num}[1]{\texttt{#1}}
+\newcommand{\sub}[1]{\textsubscript{#1}}
+\newcommand{\file}[1]{\path{#1}}
+\newenvironment{formulas}
+  {\par\vspace{1mm}\begin{flushleft}\ttfamily\small\color{TEXT}}
+  {\end{flushleft}\vspace{0.5mm}}
+
+% --- рисунки ------------------------------------------------------------------
+\newcommand{\shot}[4][0.94]{%
+  \begin{figure}[H]
+    \centering
+    {\setlength{\fboxsep}{0pt}%
+      \fcolorbox{CARD_BORDER}{white}{\includegraphics[width=\dimexpr#1\linewidth-2\fboxrule\relax]{#2}}}%
+    \caption{#3}\label{#4}
+  \end{figure}}
+
+\begin{document}
+
+% ============================== ОБЛОЖКА ======================================
+\begin{titlepage}
+\pagecolor{CANVAS}
+\thispagestyle{empty}
+\begin{flushleft}
+\vspace*{24mm}
+{\displayfont\fontsize{66}{70}\selectfont\color{ACCENT} Cibaria\par}
+\vspace{3mm}
+{\color{CARD_BORDER}\rule{\linewidth}{0.8pt}}
+\vspace{7mm}
+{\displayfont\fontsize{25}{31}\selectfont\color{TEXT} Руководство пользователя\par}
+\vspace{4mm}
+{\fontsize{11}{17}\selectfont\color{DIM}
+Рабочая папка, КРАС и БЦ, BreadCalc, лабораторный анализ, полотно\par}
+\vspace{16mm}
+\begin{tcolorbox}[
+  colback=CARD,
+  colframe=CARD_BORDER,
+  boxrule=0.5pt,
+  arc=2mm,
+  left=6mm,
+  right=6mm,
+  top=5mm,
+  bottom=5mm
+]
+{\displayfont\fontsize{12}{15}\selectfont\color{ACCENT} Что внутри\par}
+\vspace{2mm}
+{\color{TEXT}
+Семь коротких разделов: запуск и рабочая папка, три режима расчёта,
+полотно, оформление, горячие клавиши и демонстрация на 75 секунд.
+Все снимки экрана сделаны в светлой тёплой теме при 100\,\% масштаба.\par}
+\end{tcolorbox}
+\vfill
+{\color{CARD_BORDER}\rule{\linewidth}{0.4pt}}
+\vspace{2mm}
+{\color{ACCENT_TEXT}КРАС и БЦ \quad·\quad BreadCalc \quad·\quad Анализ сырья\par}
+\vspace{2mm}
+{\color{DIM}Версия 0.4.6\par}
+{\color{DIM}Декабрь 2026\par}
+\end{flushleft}
+\end{titlepage}
+\nopagecolor
+
+% ============================== СОДЕРЖАНИЕ ==================================
+\tableofcontents
+\clearpage
+
+% ============================== 1 ===========================================
+\section{Запуск и рабочая папка}
+
+Cibaria хранит расчёты в обычной папке на диске. Приложение не требует сети
+и не создаёт скрытых баз: всё, что нужно для работы, лежит внутри папки, а
+результаты всегда можно пересчитать заново.
+
+\subsection{Запуск}
+
+Из исходников:
+
+\begin{shell}
+cargo run -p cibaria
+\end{shell}
+
+Для повседневной работы соберите release-версию. Она заметно быстрее
+debug-сборки, а ярлык GNOME запускает именно её:
+
+\begin{shell}
+cargo build --release -p cibaria
+./target/release/cibaria
+./scripts/install-desktop.sh
+\end{shell}
+
+На Windows release-сборка даёт \file{cibaria.exe}; готовые сборки для Linux и
+Windows лежат в разделе релизов проекта.
+
+\subsection{Стартовый экран}
+
+При запуске открывается стартовый экран.
+
+\shot[0.92]{hub.png}{Стартовый экран: недавняя папка «Лабораторная 16» и
+переключатель темы.}{fig:hub}
+
+\needspace{7\baselineskip}
+На стартовом экране:
+
+\begin{itemize}[leftmargin=5mm,itemsep=2pt,topsep=2pt]
+  \item \textbf{«Создать рабочую папку»} — выбрать пустой каталог и имя папки;
+  \item \textbf{«Открыть папку…»} — открыть существующую папку.
+    Внутри должен быть манифест \file{cibaria-workspace.json};
+  \item \textbf{«Недавние папки»} — последние рабочие папки с числом расчётов;
+    поиск по списку включается кнопкой с лупой;
+  \item переключатель темы — в правом верхнем углу.
+\end{itemize}
+
+\subsection{Что лежит в папке}
+
+\begin{shell}
+Лабораторная 16/
+  cibaria-workspace.json    манифест: имя папки и список расчётов
+  canvas.json               пины, группы и связи полотна
+  calculations/             отдельный JSON на каждый расчёт
+  models/current.cibaria    общая модель формул BreadCalc
+  reports/                  служебный каталог
+\end{shell}
+
+Папку можно скопировать, заархивировать или перенести на другую машину.
+Формулы и результаты в документах не дублируются: при открытии расчёт
+выполняется заново по сохранённым исходным данным.
+
+\subsection{Вкладки и сохранение}
+
+Внутри папки открывается несколько независимых расчётов. Вкладки
+расположены сверху, кнопка \textbf{«+»} создаёт новый расчёт, а
+\textbf{«Все расчёты»} открывает документ, который был закрыт.
+
+\begin{itemize}[leftmargin=5mm,itemsep=2pt,topsep=2pt]
+  \item одна вкладка — один документ;
+  \item точка на вкладке означает несохранённые изменения;
+  \item \textbf{«Сохранить»} или \code{Ctrl+S} записывает активный документ;
+  \item закрытие вкладки не удаляет расчёт: файл и запись в манифесте
+    остаются;
+  \item при выходе Cibaria предлагает сохранить изменения или выйти без них.
+\end{itemize}
+
+\begin{tipbox}[Совет]
+Перед показом или передачей папки другому человеку нажмите \code{Ctrl+S} на
+каждой изменённой вкладке. Точка на вкладке — единственный признак того, что
+файл на диске ещё не обновлён.
+\end{tipbox}
+
+% ============================== 2 ===========================================
+\section{КРАС и БЦ: пять шагов}
+
+Режим считает аминокислотный скор, КРАС и биологическую ценность белка по
+восьми незаменимым аминокислотам. Формулы и правила округления описаны в
+\file{SPEC.md}; в руководстве — только порядок работы.
+
+\begin{enumerate}[leftmargin=6mm,itemsep=3pt,topsep=2pt]
+  \item Создайте расчёт \textbf{«КРАС и БЦ»} в рабочей папке.
+  \item Выберите пример состава слева, например \textbf{«Горох»}, или
+    введите своё сырьё: название, белок \code{m\_b} на 100 г и восемь
+    незаменимых аминокислот в мг на 100 г.
+  \item Нажмите \textbf{«Рассчитать»} или \code{Enter}. Значения также
+    пересчитываются при правке полей.
+  \item Посмотрите карточки КРАС и БЦ, лимитирующую аминокислоту и профиль.
+    В карточке профиля переключаются \textbf{«Таблица»}, \textbf{«Радар»} и
+    \textbf{«Формулы»}.
+  \item Сохраните расчёт (\code{Ctrl+S}), скопируйте отчёт кнопкой
+    \textbf{«Копировать»} или сохраните TXT кнопкой
+    \textbf{«Сохранить .txt»}.
+\end{enumerate}
+
+\subsection{Золотой пример}
+
+Пример «Горох» входит в проверочный набор проекта. На нём удобно показывать
+режим: числа уже заполнены, а результат совпадает с эталоном.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{0.8\linewidth}{Xr}
+\toprule
+\rowcolor{CARD}\textbf{Показатель} & \textbf{Значение} \\
+\midrule
+КРАС & \num{50,9 \%} \\
+БЦ & \num{49,1 \%} \\
+Лимитирующая аминокислота & метионин + цистин \\
+AC\sub{min} & \num{63,4 \%} \\
+\bottomrule
+\end{tabularx}
+\caption{Контрольные значения примера «Горох».}
+\label{tab:kras}
+\end{table}
+
+\shot[0.94]{kras-filled.png}{КРАС/БЦ: пример «Горох», карточки КРАС
+\num{50,9 \%} и БЦ \num{49,1 \%}, лимитирующая аминокислота и профиль.}{fig:kras}
+
+\subsection{Что показывает экран}
+
+\begin{itemize}[leftmargin=5mm,itemsep=2pt,topsep=2pt]
+  \item \textbf{КРАС} — средний избыток скоров; \textbf{БЦ} — биологическая
+    ценность белка.
+  \item \textbf{Лимитирующая аминокислота} — строка с минимальным скором;
+    для «Гороха» это метионин + цистин с AC\sub{min} = 63,4 \%.
+  \item \textbf{Профиль} — таблица скоров, радар или список формул; переключатель
+    находится в карточке профиля.
+  \item \textbf{История расчётов} хранит последние значения и показывает
+    спарклайн изменения КРАС.
+\end{itemize}
+
+\begin{tipbox}[Совет]
+Числа принимают и точку, и запятую. Ошибка разбора показывается рядом
+с полем и не подменяется последним удачным значением. \code{Enter} пересчитывает
+активный расчёт, не уводя фокус из формы.
+\end{tipbox}
+
+% ============================== 3 ===========================================
+\section{BreadCalc: рецептура, параметры, формулы, отчёт}
+
+BreadCalc считает выход изделия по рецептуре, технологическим потерям и
+параметрам расчёта. Результат всегда сопровождается пошаговой расшифровкой:
+видно формулу, подстановку и итог каждого шага.
+
+\subsection{Рецептура}
+
+\begin{itemize}[leftmargin=5mm,itemsep=2pt,topsep=2pt]
+  \item Строка сырья: наименование, масса в кг и влажность в процентах.
+  \item \textbf{«+ Добавить сырьё»} добавляет строку, корзина удаляет её.
+  \item Суммарная масса и сумма «масса × влажность» пересчитываются
+    сразу.
+  \item Слева доступны встроенные примеры и раздел \textbf{«Мои рецептуры»}.
+\end{itemize}
+
+\subsection{Параметры}
+
+Карточка \textbf{«Параметры расчёта»} задаёт влажность теста и муки, разделку,
+упёк, усушку и другие коэффициенты. Ниже перечислены параметры, которые чаще
+всего меняют при показе; остальные значения берутся из модели.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{0.9\linewidth}{Xrr}
+\toprule
+\rowcolor{CARD}\textbf{Параметр} & \textbf{Обозначение} & \textbf{В демо} \\
+\midrule
+Влажность теста & W\sub{т} & \num{36,5 \%} \\
+Влажность муки (базисная) & W\sub{м} & \num{13,0 \%} \\
+Разделка и подпыл & \code{GRazd} & \num{0,6 \%} \\
+Упёк & \code{GUp} & \num{10,0 \%} \\
+Усушка при остывании & \code{GUs} & \num{4,0 \%} \\
+Крошка и лом & \code{GKr} & \num{0,03 \%} \\
+\bottomrule
+\end{tabularx}
+\caption{Основные параметры расчёта и значения демонстрационной рецептуры.}
+\label{tab:bread-params}
+\end{table}
+
+Группы вида \textbf{«Считать: …»} включают и выключают отдельные блоки
+модели. Например, группа «Сухарики» добавляет расчёт выхода сухариков.
+
+\shot[0.94]{bread-filled.png}{BreadCalc: рецептура «Лепёшка „Майская“»,
+материальные потоки, выход \num{141,80 кг} и начало пошагового расчёта.}{fig:bread}
+
+\subsection{Формулы}
+
+Кнопка \textbf{«Формулы…»} открывает редактор параметров и формул. В нём
+можно добавить, изменить или удалить строку, задать выражение, группу и
+признак итогового результата. Перед применением модель проверяется:
+неизвестные имена, циклы и неверные выражения не применяются.
+
+Модель хранится в \file{models/current.cibaria} и действует на все
+bread-расчёты папки. Кнопки \textbf{«Сохранить .cibaria»} и
+\textbf{«Открыть .cibaria»} передают модель отдельным текстовым файлом.
+
+\subsection{Результат и отчёт}
+
+Справа показаны материальные потоки и баланс массы: выход изделия, потери и
+их доли. Для рецептуры «Лепёшка „Майская“» выход составляет
+\num{141,80 кг}, потери — \num{26,55 кг}, или \num{15,8 \%} от баланса.
+Ниже идёт пошаговый расчёт с формулами и подстановками.
+
+\begin{itemize}[leftmargin=5mm,itemsep=2pt,topsep=2pt]
+  \item \textbf{«Сохранить .txt»} — пошаговый расчёт и итоги;
+  \item \textbf{«Для печати…»} — автономный HTML с формулами и индексами;
+  \item \textbf{«Сохранить JSON»} и \textbf{«Открыть…»} — обмен рецептурой;
+  \item \textbf{«Копировать»} — текст отчёта в буфер обмена.
+\end{itemize}
+
+% ============================== 4 ===========================================
+\section{Лабораторный анализ солода}
+
+Лабораторный анализ открывается внутри рабочей папки в режиме
+\textbf{«Анализ сырья»}. В этой версии доступна Работа 2 «Солод ржаной
+сухой»: влага, экстракт, кислотность и цвет. Слева показан реестр работ,
+справа — активный образец.
+
+\subsection{Образец и общие поля}
+
+\begin{enumerate}[leftmargin=6mm,itemsep=3pt,topsep=2pt]
+  \item В рабочей папке нажмите \textbf{«+»} и выберите
+    \textbf{«Анализ сырья»}.
+  \item В реестре слева выберите работу \textbf{«Солод ржаной сухой»}.
+    Выбор работы задаёт её для нового образца и не меняет открытый документ.
+  \item Нажмите \textbf{«Создать расчёт»}. Файл появится только после этой
+    кнопки.
+  \item Введите название образца в поле \textbf{«Образец»}: оно станет именем
+    вкладки и пина.
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\rowcolor{CARD}\textbf{Поле} & \textbf{Значение в демо} \\
+\midrule
+Тип солода & ферментированный \\
+Класс солода & I \\
+Форма образца & зерно \\
+Относительная плотность сусла d & \num{1,01968} \\
+\bottomrule
+\end{tabularx}
+\caption{Общие поля демонстрационного образца.}
+\label{tab:lab-common}
+\end{table}
+
+Метод экстрагирования выбирается в блоке 2.2: холодное, горячее или горячее
+с ячменной вытяжкой. По умолчанию для ферментированного солода выбирается
+холодное, для неферментированного — горячее. Сохранённый метод сам не
+переключается.
+
+\subsection{Четыре показателя}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{lXX}
+\toprule
+\rowcolor{CARD}\textbf{Блок} & \textbf{Что вводят} & \textbf{Что получают} \\
+\midrule
+2.1 Влага & 1–2 строки взвешиваний: пустая бюкса, до сушки, после сушки &
+  среднюю влажность и расхождение параллелей \\
+2.2 Экстракт & метод экстрагирования; для вытяжки — её плотность и экстракт &
+  экстракт фильтрата, экстракт водорастворимых веществ и экстракт в сухом
+  веществе \\
+2.3 Кислотность & объём \num{0,1} М NaOH & кислотность в к. ед. \\
+2.4 Цвет & объём йода V\sub{1} и объём сусла V\sub{2} & цвет в ц. ед. \\
+\bottomrule
+\end{tabularx}
+\caption{Блоки Работы 2. Поля влажности, экстракта и сусла подставляются из
+предыдущих блоков и повторно не вводятся.}
+\label{tab:lab-blocks}
+\end{table}
+
+Для ферментированного солода I класса из зерна применяются четыре нормы:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{Xllll}
+\toprule
+\rowcolor{CARD}\textbf{Показатель} & \textbf{Норма} & \textbf{До} &
+  \textbf{После} & \textbf{Статус после} \\
+\midrule
+Влага & не более \num{8,0 \%} & \num{7,8 \%} & \num{8,2 \%} &
+  \textcolor{DANGER}{не соответствует} \\
+Экстракт в сухом веществе & не менее \num{42,0 \%} & \num{57,5 \%} &
+  \num{57,8 \%} & в норме \\
+Кислотность & \num{35,0}–\num{50,0} к. ед. & \num{39,5} & \num{39,7} &
+  в норме \\
+Цвет & \num{10,0}–\num{20,0} ц. ед. & \num{13,5} & \num{13,6} & в норме \\
+\bottomrule
+\end{tabularx}
+\caption{Демонстрационный образец до и после замены второго взвешивания
+\num{24,610} → \num{24,570}.}
+\label{tab:lab-norms}
+\end{table}
+
+Статусы норм: \textbf{«в норме»}, \textbf{«не соответствует»},
+\textbf{«не применима»} — норма не относится к выбранному типу, классу или
+методу, \textbf{«не проверена»} — нет значения. Границы включительные, норма
+округляется по своим знакам.
+
+\subsection{Формулы}
+
+\begin{formulas}
+W = (m - m\sub{2}) / (m - m\sub{1}) · 100\\[1mm]
+M\sub{всв} = M\sub{ф} · (W + 1000) / (100 - M\sub{ф})\\[1mm]
+M\sub{св} = M\sub{всв} · 100 / (100 - W)\\[1mm]
+K = 50 · V · M\sub{всв} · 100 /
+    [d · M\sub{с} · 10 · (100 - W)]\\[1mm]
+C = V\sub{1} · M\sub{всв} · 100 · 100 /
+    [d · M\sub{с} · 10 · V\sub{2} · (100 - W)]
+\end{formulas}
+
+Здесь M\sub{ф} — экстракт фильтрата, W — влажность солода,
+M\sub{с} — экстракт сусла (то же значение M\sub{ф}). Экстракт фильтрата
+находится по относительной плотности сусла линейной интерполяцией таблицы 6
+ГОСТ Р 52061-2003. Вкладка \textbf{«Формулы»} показывает фактические шаги,
+подстановки и использованный интервал таблицы; вкладка
+\textbf{«Справочник»} — источники и пояснения к полям.
+
+\begin{tipbox}[Совет]
+Скрытые условные поля не участвуют в расчёте, но ранее введённые значения
+сохраняются. Если вариант метода выходит за матрицу норм, норма экстракта
+получает статус «не применима» — это не ошибка расчёта.
+\end{tipbox}
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{\linewidth}
+    \centering
+    {\setlength{\fboxsep}{0pt}%
+      \fcolorbox{CARD_BORDER}{white}{\includegraphics[width=\dimexpr\linewidth-2\fboxrule\relax]{lab-before.png}}}
+    \caption{До замены: обе строки \num{24,610}, влага \num{7,8 \%}.}
+  \end{subfigure}
+  \par\vspace{2mm}
+  \begin{subfigure}{\linewidth}
+    \centering
+    {\setlength{\fboxsep}{0pt}%
+      \fcolorbox{CARD_BORDER}{white}{\includegraphics[width=\dimexpr\linewidth-2\fboxrule\relax]{lab-after.png}}}
+    \caption{После замены второй строки на \num{24,570}: влага \num{8,2 \%}.}
+  \end{subfigure}
+  \caption{Лабораторный образец до и после замены взвешивания. Остальные
+  показатели меняются вместе с влажностью.}
+  \label{fig:lab}
+\end{figure}
+
+\subsection{Печать и сводка}
+
+Кнопка \textbf{«Сохранить для печати»} сохраняет автономный HTML-отчёт:
+inline CSS и SVG, без скриптов и внешних ресурсов. Файл не открывается
+автоматически. В браузере выберите \textbf{«Печать → Сохранить как PDF»},
+формат A4 и масштаб \textbf{«По размеру страницы»}. Если браузер отключает
+фоновую графику, включите её в диалоге печати.
+
+Первая страница отчёта начинается со сводки по образцу: четыре показателя,
+их значения, применимые нормы и текстовый статус. Ниже идут исходные данные,
+затем карточки блоков с формулами и подстановками.
+
+
+\shot[0.6]{report-page1.png}{Первая страница отчёта: сводка по образцу,
+нормы и статусы, затем исходные данные и блоки.}{fig:report}
+
+\begin{importantbox}[Важно]
+После замены \num{24,610} на \num{24,570} влага становится
+\num{8,2 \%} и выходит за норму \num{8,0 \%} — статус
+\textbf{«не соответствует»}. Экстракт, кислотность и цвет остаются в норме.
+Сводка отчёта собирается из тех же расчётов, что видны на экране, и не
+дублируется вручную.
+\end{importantbox}
+
+% ============================== 5 ===========================================
+\section{Полотно: пины, группы, связи}
+
+Переключатель \textbf{«Вкладки / Полотно»} находится в шапке рабочей папки.
+Полотно показывает все расчёты папки, включая закрытые.
+
+\subsection{Пины}
+
+\begin{itemize}[leftmargin=5mm,itemsep=2pt,topsep=2pt]
+  \item Пин показывает имя, режим и ключевой результат: КРАС и БЦ, выход
+    изделия или экстракт в сухом веществе.
+  \item Клик открывает расчёт во вкладке; пин перетаскивается мышью.
+  \item Точка на пине означает несохранённые правки, пометка «закрыт» —
+    что вкладка закрыта, но документ остался в папке.
+  \item Масштаб 50–200\,\% меняется кнопками \code{−} и \code{+},
+    \code{Ctrl+колесо} и сбрасывается по \code{Ctrl+0}.
+\end{itemize}
+
+\shot[0.94]{canvas.png}{Полотно: три пина с ключевыми результатами.}{fig:canvas}
+
+\subsection{Группы}
+
+\textbf{«+ Группа»} создаёт рамку в центре видимой области. Пин перетаскивают
+в рамку или назначают через правый клик → \textbf{«В группу →»}. Группа
+тянется за шапку и везёт свои пины, размер меняется за угол. \code{F2} или
+двойной клик переименовывают группу, \code{Delete} удаляет её с
+подтверждением.
+
+\begin{importantbox}[Важно]
+Группа — только визуальная рамка, не папка. При удалении группы расчёты и
+пины остаются на месте. Группы не влияют на формулы, нормы и данные
+документов.
+\end{importantbox}
+
+\subsection{Связи}
+
+Правый клик по пину → \textbf{«Связать с…»} → второй пин создаёт
+связь. Это пунктирная заметка до 280 символов, без стрелок; одна связь на
+пару пинов. \textbf{«Изменить заметку»} и \textbf{«Удалить связь»} находятся
+в контекстном меню выбранной связи.
+
+Связь ничего не передаёт в расчёты и не создаёт зависимостей. Раскладка,
+масштаб и режим хранятся в \file{canvas.json} версии 2. Файл версии 1
+читается, но при открытии не перезаписывается — только после явного
+изменения полотна.
+
+% ============================== 6 ===========================================
+\section{Оформление и горячие клавиши}
+
+\subsection{Темы}
+
+В приложении четыре темы: \textbf{«Мягкая тёмная»}, \textbf{«Глубокий
+чёрный»}, \textbf{«Тёплая»} и \textbf{«Светлая тёплая»}. Переключатель есть
+на стартовом экране и в шапке рабочей папки; выбор сохраняется между
+запусками.
+
+Светлая тёплая тема построена на ванильной бумаге, тёплых карточках и тёмном
+янтарном акценте. Этот документ свёрстан в её палитре: фон
+\code{\#FFF7E4}, карточки \code{\#FFFDF7}, текст \code{\#2C2519},
+акцент \code{\#80510B}. Контраст обычного текста не ниже 4,5:1.
+
+Шрифты встроены в приложение: \textbf{Manrope} для интерфейса,
+\textbf{Literata} для бренда и заголовков, \textbf{IBM Plex Mono} для чисел
+и формул. Загрузки шрифтов из сети нет. Пункт \textbf{«Уменьшить анимацию»}
+отключает декоративные переходы; спиннеры занятости остаются.
+
+Минимальный размер окна — 900×620. Интерфейс проверяется на
+1280×820, 900×620 и масштабах 100–166\,\%.
+
+\subsection{Горячие клавиши}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{0.95\linewidth}{lX}
+\toprule
+\rowcolor{CARD}\textbf{Клавиши} & \textbf{Действие} \\
+\midrule
+\code{Ctrl+S} & сохранить активный расчёт \\
+\code{Ctrl+Shift+S} & сохранить TXT-отчёт активного расчёта \\
+\code{Ctrl+N} & окно «Новый расчёт» \\
+\code{Ctrl+W} & закрыть вкладку (документ остаётся в папке) \\
+\code{Enter} & пересчитать активный расчёт на вкладке \\
+\code{F2} & переименовать выбранный пин или группу \\
+\code{Ctrl+0} & сбросить масштаб полотна и центрировать \\
+\code{Ctrl+колесо} & масштаб полотна 50–200\,\% \\
+\code{Tab} / \code{Shift+Tab} & переход по полям и кнопкам \\
+\code{Esc} & закрыть диалог, меню или снять выбор \\
+\code{Delete} & удалить выбранную группу или связь (с подтверждением) \\
+\bottomrule
+\end{tabularx}
+\caption{Горячие клавиши приложения.}
+\label{tab:keys}
+\end{table}
+
+Двойной клик по вкладке или карандаш рядом с именем переименовывает
+документ; новое имя сразу обновляет вкладку и пин.
+
+% ============================== 7 ===========================================
+\section{Демо-данные и сценарий показа на 75 секунд}
+
+\subsection{Готовая папка}
+
+Демонстрационная папка \file{Лабораторная 16} содержит три расчёта. Рядом
+лежит резервная копия \file{Лабораторная 16.backup}.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{lXl}
+\toprule
+\rowcolor{CARD}\textbf{Вкладка} & \textbf{Режим} & \textbf{Результат} \\
+\midrule
+Горох & КРАС и БЦ & \num{50,9} / \num{49,1} \\
+Лепёшка «Майская» & BreadCalc & выход \num{141,80 кг} \\
+Проба 01 · рожь & Анализ сырья & \num{7,8} / \num{57,5} /
+  \num{39,5} / \num{13,5} \\
+\bottomrule
+\end{tabularx}
+\caption{Состав демонстрационной папки.}
+\label{tab:demo}
+\end{table}
+
+\subsection{Лабораторный образец}
+
+Если папки нет, создайте её заново: \textbf{«+» → «Анализ сырья»} →
+\textbf{«Солод ржаной сухой»} → \textbf{«Создать расчёт»}. Назовите образец
+\textbf{«Проба 01 · рожь»} и заполните поля.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\rowcolor{CARD}\textbf{Поле} & \textbf{Значение} \\
+\midrule
+Тип солода, класс, форма & ферментированный, I, зерно \\
+Метод экстрагирования & холодное \\
+Относительная плотность сусла d & \num{1,01968} \\
+Взвешивания, обе строки & \num{20,000} / \num{25,000} / \num{24,610} \\
+Объём \num{0,1} М NaOH & \num{0,70} \\
+Объём йода V\sub{1} & \num{1,20} \\
+Объём сусла V\sub{2} & \num{10,00} \\
+\bottomrule
+\end{tabularx}
+\caption{Демонстрационные данные лабораторного образца.}
+\label{tab:demo-lab}
+\end{table}
+
+\textbf{До:} влага \num{7,8 \%}, экстракт \num{57,5 \%}, кислотность
+\num{39,5} к. ед., цвет \num{13,5} ц. ед. — все четыре показателя в норме.
+
+\textbf{После:} замените m\sub{2} во второй строке на \num{24,570}. Пересчёт
+даёт \num{8,2} / \num{57,8} / \num{39,7} / \num{13,6}; влага получает статус
+«не соответствует» (8,2 > 8,0), остальные три остаются в норме. Для
+исходного сценария верните \num{24,610} без сохранения.
+
+\subsection{Сценарий на 75 секунд}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\rowcolor{CARD}\textbf{Время} & \textbf{Что показать} \\
+\midrule
+0:00–0:08 & Стартовый экран → «Недавние папки» → «Лабораторная 16».
+  Три вкладки. \\
+0:08–0:20 & «Горох»: КРАС 50,9, БЦ 49,1, лимитирующая метионин + цистин;
+  переключить «Радар». \\
+0:20–0:32 & «Лепёшка „Майская“»: выход 141,80 кг, баланс массы; открыть
+  «Формулы…» на пару секунд. \\
+0:32–0:50 & «Проба 01 · рожь»: 7,8 / 57,5 / 39,5 / 13,5, «4 в норме»;
+  вкладка «Формулы» — шаги и табличный поиск. \\
+0:50–1:05 & Заранее сохранённый PDF: первая страница «Сводка по образцу»,
+  четыре строки, нормы и статусы. \\
+1:05–1:15 & «Полотно»: три пина и ключевые результаты; открыть
+  лабораторный пин. \\
+\bottomrule
+\end{tabularx}
+\caption{План показа на 75 секунд.}
+\label{tab:scenario}
+\end{table}
+
+\begin{tipbox}[Совет]
+Кнопку \textbf{«Сохранить для печати»} нажимайте только если остаётся время
+на диалог сохранения. Для показа надёжнее заранее сохранённый PDF: он
+открывается мгновенно и не зависит от браузера.
+\end{tipbox}
+
+В конце покажите, что сводка отчёта собирается из тех же расчётов, что видны
+на экране: нормы и статусы не дублируются вручную, а пересчитываются
+движком. После замены навески на \num{24,570} меняются все связанные
+показатели, а влага получает статус «не соответствует».
+
+\end{document}
