@@ -1043,55 +1043,52 @@ impl BreadState {
                     .show(ui, |ui| self.sidebar(ui, recipes));
             });
 
-        egui::Frame::NONE
-            .fill(theme::CANVAS.resolve())
-            .inner_margin(20)
-            .show(ui, |ui| {
-                self.header(ui, ctx);
-                let wide = ui.available_width() >= 980.0;
-                let mut changed = false;
-                if wide {
-                    let left_width = ((ui.available_width() - 16.0) * 0.58).max(520.0);
-                    ui.horizontal_top(|ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(left_width);
-                            egui::ScrollArea::vertical()
-                                .id_salt("bread-left-scroll")
-                                .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    changed |= self.recipe_card(ui, ctx);
-                                    ui.add_space(12.0);
-                                    changed |= self.params_card(ui);
-                                });
-                        });
-                        ui.add_space(16.0);
-                        ui.vertical(|ui| {
-                            egui::ScrollArea::vertical()
-                                .id_salt("bread-right-scroll")
-                                .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| self.results(ui));
-                        });
+        theme::main_column_frame().show(ui, |ui| {
+            self.header(ui, ctx);
+            let wide = ui.available_width() >= 980.0;
+            let mut changed = false;
+            if wide {
+                let left_width = ((ui.available_width() - 16.0) * 0.58).max(520.0);
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(left_width);
+                        egui::ScrollArea::vertical()
+                            .id_salt("bread-left-scroll")
+                            .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                changed |= self.recipe_card(ui, ctx);
+                                ui.add_space(12.0);
+                                changed |= self.params_card(ui);
+                            });
                     });
-                } else {
-                    egui::ScrollArea::vertical()
-                        .id_salt("bread-main-scroll")
-                        .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            changed |= self.recipe_card(ui, ctx);
-                            ui.add_space(12.0);
-                            changed |= self.params_card(ui);
-                            ui.add_space(12.0);
-                            self.results(ui);
-                        });
-                }
-                if changed {
-                    self.dirty = true;
-                    self.recalc_live();
-                }
-            });
+                    ui.add_space(16.0);
+                    ui.vertical(|ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("bread-right-scroll")
+                            .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.results(ui));
+                    });
+                });
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt("bread-main-scroll")
+                    .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        changed |= self.recipe_card(ui, ctx);
+                        ui.add_space(12.0);
+                        changed |= self.params_card(ui);
+                        ui.add_space(12.0);
+                        self.results(ui);
+                    });
+            }
+            if changed {
+                self.dirty = true;
+                self.recalc_live();
+            }
+        });
         self.delete_confirm_ui(ctx, recipes);
         self.editor_ui(ctx);
     }

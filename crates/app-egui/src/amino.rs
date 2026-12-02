@@ -340,32 +340,29 @@ impl AminoState {
                     .show(ui, |ui| self.sidebar(ui, recipes));
             });
 
-        egui::Frame::NONE
-            .fill(theme::CANVAS.resolve())
-            .inner_margin(18)
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("amino-main-scroll")
-                    .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        self.header(ui);
-                        if ui.available_width() >= 900.0 {
-                            ui.horizontal_top(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.set_width(380.0);
-                                    self.form_card(ui);
-                                });
-                                ui.add_space(16.0);
-                                self.results(ui);
+        theme::main_column_frame().show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("amino-main-scroll")
+                .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    self.header(ui);
+                    if ui.available_width() >= 900.0 {
+                        ui.horizontal_top(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(380.0);
+                                self.form_card(ui);
                             });
-                        } else {
-                            self.form_card(ui);
-                            ui.add_space(12.0);
+                            ui.add_space(16.0);
                             self.results(ui);
-                        }
-                    });
-            });
+                        });
+                    } else {
+                        self.form_card(ui);
+                        ui.add_space(12.0);
+                        self.results(ui);
+                    }
+                });
+        });
 
         self.delete_confirm_ui(ctx, recipes);
     }

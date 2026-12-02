@@ -650,31 +650,27 @@ impl LabState {
                         create = Some(work);
                     }
                 });
-            egui::Frame::NONE
-                .fill(theme::CANVAS.resolve())
-                .show(ui, |ui| {
-                    ScrollArea::vertical()
-                        .id_salt("lab-content-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            if let Some(work) = self.content(ui, ctx, false) {
-                                create = Some(work);
-                            }
-                        });
-                });
+            theme::main_column_frame().show(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("lab-content-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if let Some(work) = self.content(ui, ctx, false) {
+                            create = Some(work);
+                        }
+                    });
+            });
         } else {
-            egui::Frame::NONE
-                .fill(theme::CANVAS.resolve())
-                .show(ui, |ui| {
-                    ScrollArea::vertical()
-                        .id_salt("lab-content-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            if let Some(work) = self.content(ui, ctx, true) {
-                                create = Some(work);
-                            }
-                        });
-                });
+            theme::main_column_frame().show(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("lab-content-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if let Some(work) = self.content(ui, ctx, true) {
+                            create = Some(work);
+                        }
+                    });
+            });
         }
         match create {
             Some(work) => LabAction::Create(work),

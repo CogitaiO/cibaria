@@ -988,6 +988,16 @@ pub fn panel_frame() -> Frame {
         .stroke(Stroke::new(1.0, CARD_BORDER.resolve()))
 }
 
+/// Единый внешний отступ основной колонки на экранах расчётов.
+pub const MAIN_COLUMN_MARGIN: i8 = 20;
+
+/// Основная колонка КРАС/БЦ, BreadCalc и лаборатории.
+pub fn main_column_frame() -> Frame {
+    Frame::NONE
+        .fill(CANVAS.resolve())
+        .inner_margin(MAIN_COLUMN_MARGIN)
+}
+
 /// Общая рамка модалок: карточка с более глубокой тенью.
 pub fn modal_frame() -> Frame {
     card_frame().inner_margin(24).shadow(Shadow {
