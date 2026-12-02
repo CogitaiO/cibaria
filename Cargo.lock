@@ -188,7 +188,7 @@ dependencies = [
 
 [[package]]
 name = "amino-core"
-version = "0.4.6"
+version = "0.6.5"
 
 [[package]]
 name = "android-activity"
@@ -890,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "bread-core"
-version = "0.4.6"
+version = "0.6.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "cibaria"
-version = "0.4.6"
+version = "0.6.5"
 dependencies = [
  "amino-core",
  "bread-core",
@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "cibaria-gpui"
-version = "0.4.6"
+version = "0.6.5"
 dependencies = [
  "amino-core",
  "bread-core",
@@ -2364,7 +2364,7 @@ dependencies = [
 
 [[package]]
 name = "formula-core"
-version = "0.4.6"
+version = "0.6.5"
 
 [[package]]
 name = "freetype-sys"
@@ -3666,7 +3666,7 @@ dependencies = [
 
 [[package]]
 name = "lab-core"
-version = "0.4.6"
+version = "0.6.5"
 dependencies = [
  "formula-core",
 ]
@@ -8515,7 +8515,7 @@ dependencies = [
 
 [[package]]
 name = "workspace-core"
-version = "0.4.6"
+version = "0.6.5"
 dependencies = [
  "amino-core",
  "bread-core",
